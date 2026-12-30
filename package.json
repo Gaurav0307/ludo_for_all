@@ -1,0 +1,23 @@
+{
+  "name": "ludo-royale",
+  "version": "1.0.0",
+  "description": "Realistic, mobile-first, installable multiplayer Ludo web game with zero external runtime dependencies.",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/*.test.js",
+    "icons": "node scripts/generate-icons.js"
+  },
+  "keywords": [
+    "ludo",
+    "multiplayer",
+    "websocket",
+    "pwa",
+    "zero-dependencies",
+    "board-game"
+  ],
+  "license": "MIT"
+}

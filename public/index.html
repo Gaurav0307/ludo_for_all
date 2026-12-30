@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#432515" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Ludo Royale" />
+  <meta name="description" content="Realistic, mobile-first, installable multiplayer Ludo with zero-dependency Node.js backend, 4-tier AI, and handcrafted puzzles." />
+  <title>Ludo Royale</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body data-theme="heirloom">
+  <!-- SW Update Banner -->
+  <div id="swUpdateBanner" class="top-banner hidden" role="status">
+    <span>A fresh version of Ludo Royale is ready.</span>
+    <button id="swReloadBtn" class="btn btn-gold btn-xs" type="button">Refresh</button>
+  </div>
+
+  <!-- Offline Status Pill -->
+  <div id="offlinePill" class="offline-pill hidden" aria-live="polite">Offline — Local modes active</div>
+
+  <!-- Toast Container -->
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <!-- ================= LOBBY VIEW ================= -->
+  <div id="lobbyView" class="view view-lobby">
+    <header class="lobby-header">
+      <div class="header-row-1">
+        <div class="brand">
+          <img src="/icons/favicon.svg" alt="" class="brand-logo" width="36" height="36" />
+          <div class="brand-text">
+            <h1 class="brand-title">Ludo Royale</h1>
+            <span class="brand-sub">Heirloom Tabletop</span>
+          </div>
+        </div>
+        <button id="profileChipBtn" class="profile-chip" type="button" aria-label="Open player profile">
+          <span id="profileChipAvatar" class="avatar-badge">♛</span>
+          <span class="profile-chip-meta">
+            <span id="profileChipName" class="profile-chip-name">Player</span>
+            <span id="profileChipElo" class="profile-chip-elo">1200 ELO</span>
+          </span>
+        </button>
+      </div>
+      <div class="header-row-2">
+        <span id="onlineBadge" class="online-pill"><span class="dot"></span><span id="onlineCount">1</span> online</span>
+        <div class="header-actions">
+          <button id="leaderboardBtn" class="icon-btn" type="button" title="Leaderboard" aria-label="Leaderboard" style="order:1">🏆</button>
+          <button id="installBtn" class="icon-btn hidden" type="button" title="Install app" aria-label="Install app" style="order:2">⬇️</button>
+          <button id="themeCycleBtn" class="icon-btn" type="button" title="Switch board theme" aria-label="Switch board theme" style="order:3">🎨</button>
+          <button id="soundToggleBtn" class="icon-btn" type="button" title="Toggle sound" aria-label="Toggle sound" style="order:4">🔊</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Mobile Install Banner -->
+    <div id="installBanner" class="install-banner hidden">
+      <div class="install-banner-copy">
+        <strong>Install Ludo Royale</strong>
+        <span>Full-screen tabletop play & offline AI</span>
+      </div>
+      <div class="install-banner-actions">
+        <button id="installBannerBtn" class="btn btn-gold btn-sm" type="button">Install</button>
+        <button id="installBannerDismiss" class="btn btn-ghost btn-sm" type="button" aria-label="Dismiss">✕</button>
+      </div>
+    </div>
+
+    <main class="lobby-main">
+      <!-- Auto-Saved Offline Match Resume Banner -->
+      <div id="resumeBanner" class="install-banner hidden" role="status">
+        <div class="install-banner-copy">
+          <strong>Resume Saved Match?</strong>
+          <span id="resumeBannerMeta">Unfinished local match</span>
+        </div>
+        <div class="install-banner-actions">
+          <button id="resumeMatchBtn" class="btn btn-gold btn-sm" type="button">Resume</button>
+          <button id="discardResumeBtn" class="btn btn-ghost btn-sm" type="button">Discard</button>
+        </div>
+      </div>
+
+      <!-- Quick Setup Rules Strip -->
+      <section class="panel rules-strip" aria-label="Board Theme and Ruleset">
+        <div class="strip-group">
+          <span class="strip-label">Ruleset</span>
+          <div class="segmented" role="group" aria-label="Ruleset selector">
+            <button type="button" class="seg-btn active" data-ruleset="classic">Classic</button>
+            <button type="button" class="seg-btn" data-ruleset="fast">Fast · Points</button>
+          </div>
+          <label class="toggle-chip" title="Enforce triple-6 foul and strict blockades">
+            <input type="checkbox" id="strictToggle" />
+            <span>Strict</span>
+          </label>
+          <label class="toggle-chip" title="Roll 2 dice each turn and split moves">
+            <input type="checkbox" id="doubleDiceToggle" />
+            <span>2× Dice</span>
+          </label>
+          <label class="toggle-chip" title="Keep playing for 2nd and 3rd place in 4P/6P">
+            <input type="checkbox" id="podiumToggle" checked />
+            <span>Podium</span>
+          </label>
+          <label class="toggle-chip" title="Play a Best-of-3 series">
+            <input type="checkbox" id="seriesToggle" />
+            <span>Best of 3</span>
+          </label>
+          <button id="openRulesetsBtn" class="btn btn-secondary btn-xs" type="button" title="View ruleset definitions" aria-label="View ruleset definitions">?</button>
+        </div>
+        <div class="strip-group">
+          <span class="strip-label">Board</span>
+          <div id="themeSwatches" class="theme-swatches" role="group" aria-label="Board theme selector"></div>
+        </div>
+      </section>
+
+      <!-- Mode Cards Grid (stacks 1 col on <= 640px so corner badges never overlap titles) -->
+      <section class="mode-grid" aria-label="Game Modes">
+        <article class="mode-card mode-featured" id="cardQuickMatch">
+          <span class="corner-badge badge-gold">Online 1v1</span>
+          <div class="mode-icon">⚡</div>
+          <h2 class="mode-title">Quick Match</h2>
+          <p class="mode-desc">Pair live with another player for ranked ELO. Offers an AI opponent after 12s if empty.</p>
+          <button id="quickMatchBtn" class="btn btn-gold btn-block" type="button">Find Opponent</button>
+        </article>
+
+        <article class="mode-card" id="cardBots">
+          <span class="corner-badge badge-emerald">Offline AI</span>
+          <div class="mode-icon">🤖</div>
+          <h2 class="mode-title">Play vs Bots</h2>
+          <p class="mode-desc">Battle 4 AI tiers from forgiving Rookie to Expectimax Grandmaster — 1v1, 4P, or 6P hex board.</p>
+          <div class="card-controls-row">
+            <select id="botTierSelect" class="select-input" aria-label="AI difficulty">
+              <option value="rookie">Rookie AI</option>
+              <option value="club" selected>Club AI</option>
+              <option value="pro">Pro AI</option>
+              <option value="grandmaster">Grandmaster AI</option>
+            </select>
+            <select id="botFormatSelect" class="select-input" aria-label="Match format">
+              <option value="2">1v1 Duel</option>
+              <option value="4_ffa">4P Free-for-All</option>
+              <option value="4_teams">2v2 Teams</option>
+              <option value="6_ffa">6P Hex (FFA)</option>
+              <option value="6_teams">6P Hex (3v3)</option>
+            </select>
+          </div>
+          <button id="playBotsBtn" class="btn btn-primary btn-block" type="button">Start vs AI</button>
+        </article>
+
+        <article class="mode-card" id="cardLocal">
+          <span class="corner-badge badge-slate">Offline</span>
+          <div class="mode-icon">🎲</div>
+          <h2 class="mode-title">Pass &amp; Play</h2>
+          <p class="mode-desc">Share one phone or tablet with 2, 4, or 6 players. Board auto-rotates on every turn.</p>
+          <div class="card-controls-row">
+            <select id="localFormatSelect" class="select-input" aria-label="Local players">
+              <option value="2">2 Players</option>
+              <option value="4_ffa">4 Players (FFA)</option>
+              <option value="4_teams">4 Players (2v2)</option>
+              <option value="6_ffa">6 Players (Hex FFA)</option>
+              <option value="6_teams">6 Players (Hex 3v3)</option>
+            </select>
+          </div>
+          <button id="playLocalBtn" class="btn btn-secondary btn-block" type="button">Start Local</button>
+        </article>
+
+        <article class="mode-card" id="cardPuzzles">
+          <span class="corner-badge badge-amber" id="puzzleBadge">0 / 12 Done</span>
+          <div class="mode-icon">🧩</div>
+          <h2 class="mode-title">Tactical Puzzles</h2>
+          <p class="mode-desc">12 handcrafted challenges (incl. 6P Hex!) plus a fresh Daily Puzzle every day.</p>
+          <div class="card-controls-row">
+            <button id="dailyPuzzleBtn" class="btn btn-gold btn-sm" type="button">Daily Puzzle</button>
+            <button id="openPuzzlesBtn" class="btn btn-secondary btn-sm" type="button">Browse All</button>
+          </div>
+        </article>
+      </section>
+
+      <!-- Rooms & Browser Panel -->
+      <section class="panel rooms-panel" aria-label="Multiplayer Rooms">
+        <div class="rooms-header">
+          <div>
+            <h2 class="section-title">Online Rooms</h2>
+            <p class="section-sub">Create a public or private table, join with a 6-character code, or spectate live.</p>
+          </div>
+          <div class="rooms-cta">
+            <button id="createPublicRoomBtn" class="btn btn-gold btn-sm" type="button">+ Public Room</button>
+            <button id="createPrivateRoomBtn" class="btn btn-secondary btn-sm" type="button">+ Private</button>
+          </div>
+        </div>
+        <form id="joinCodeForm" class="join-code-row">
+          <input id="joinCodeInput" class="text-input" type="text" maxlength="6" placeholder="Room code" autocomplete="off" spellcheck="false" />
+          <button class="btn btn-primary btn-sm" type="submit">Join</button>
+          <button id="refreshRoomsBtn" class="btn btn-ghost btn-sm" type="button" title="Refresh rooms">↻</button>
+        </form>
+        <div id="roomsList" class="rooms-list">
+          <div class="empty-state">No public rooms open yet — create one to play!</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ================= WAITING ROOM VIEW ================= -->
+  <div id="waitingRoomView" class="view view-waiting hidden">
+    <header class="sub-header">
+      <button id="leaveWaitingBtn" class="btn btn-ghost btn-sm" type="button">← Lobby</button>
+      <div class="room-code-pill">
+        <span class="muted">CODE</span>
+        <strong id="waitingRoomCode">------</strong>
+        <button id="copyRoomCodeBtn" class="btn btn-xs btn-gold" type="button">Copy Link</button>
+      </div>
+      <span id="waitingSpectators" class="online-pill">👁 0</span>
+    </header>
+
+    <main class="waiting-main">
+      <section class="panel">
+        <div class="waiting-top">
+          <h2 id="waitingTitle" class="section-title">Game Table</h2>
+          <span id="waitingStatusBadge" class="corner-badge badge-emerald">Waiting</span>
+        </div>
+        <div id="seatGrid" class="seat-grid"></div>
+        <div id="hostControls" class="host-controls">
+          <div class="host-settings-grid">
+            <label>Visibility
+              <select id="roomVisSelect" class="select-input">
+                <option value="public">Public</option>
+                <option value="private">Private</option>
+              </select>
+            </label>
+            <label>Players
+              <select id="roomMaxPlayersSelect" class="select-input">
+                <option value="2">2 Players</option>
+                <option value="4">4 Players</option>
+                <option value="6">6 Players (Hex)</option>
+              </select>
+            </label>
+            <label>Mode
+              <select id="roomModeSelect" class="select-input">
+                <option value="ffa">Free-for-All</option>
+                <option value="teams">Teams (2v2 / 3v3)</option>
+              </select>
+            </label>
+            <label>Ruleset
+              <select id="roomRulesetSelect" class="select-input">
+                <option value="classic">Classic</option>
+                <option value="fast">Fast · Points</option>
+              </select>
+            </label>
+            <label>Strict Rules
+              <select id="roomStrictSelect" class="select-input">
+                <option value="0">Standard</option>
+                <option value="1">Strict (3×6 &amp; Block)</option>
+              </select>
+            </label>
+            <label>Turn Timer
+              <select id="roomTimerSelect" class="select-input">
+                <option value="15">15s</option>
+                <option value="25">25s</option>
+                <option value="30" selected>30s</option>
+                <option value="45">45s</option>
+                <option value="0">Off</option>
+              </select>
+            </label>
+          </div>
+          <div class="host-btn-row">
+            <select id="addBotTierSelect" class="select-input" aria-label="Bot difficulty">
+              <option value="rookie">Rookie Bot</option>
+              <option value="club" selected>Club Bot</option>
+              <option value="pro">Pro Bot</option>
+              <option value="grandmaster">Grandmaster Bot</option>
+            </select>
+            <button id="addBotBtn" class="btn btn-secondary btn-sm" type="button">+ Add Bot</button>
+            <button id="startRoomGameBtn" class="btn btn-gold" type="button">Start Match</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ================= ACTIVE GAME VIEW ================= -->
+  <div id="gameView" class="view view-game hidden">
+    <!-- 2-Row Gameplay Top HUD (splits cleanly on 360px phones) -->
+    <header class="game-hud">
+      <div class="hud-row-1">
+        <button id="gameBackBtn" class="btn btn-ghost btn-xs" type="button">← Back</button>
+        <div class="hud-controls">
+          <span id="pingPill" class="ping-pill hidden">-- ms</span>
+          <span id="spectatorPill" class="spectator-pill hidden">👁 Watching</span>
+          <button id="replayBtn" class="icon-btn icon-btn-sm" type="button" title="0.6x Slow-Mo Replay" aria-label="Replay last turn">↺</button>
+          <button id="undoBtn" class="icon-btn icon-btn-sm" type="button" title="Undo turn" aria-label="Undo turn">↶</button>
+          <button id="chatToggleBtn" class="icon-btn icon-btn-sm" type="button" title="Chat" aria-label="Toggle chat">💬</button>
+          <button id="gameThemeBtn" class="icon-btn icon-btn-sm" type="button" title="Theme" aria-label="Switch theme">🎨</button>
+          <button id="gameSoundBtn" class="icon-btn icon-btn-sm" type="button" title="Sound" aria-label="Toggle sound">🔊</button>
+        </div>
+      </div>
+      <div class="hud-row-2">
+        <div id="opponentHudBadge" class="opponent-badge">
+          <span id="oppAvatar" class="avatar-dot">♞</span>
+          <span id="oppName" class="opp-name">Opponent</span>
+          <span id="oppMeta" class="opp-meta">0/4</span>
+          <span id="turnTimerBadge" class="timer-badge hidden">30s</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Reconnect Grace Period Banner (25s countdown) -->
+    <div id="reconnectBanner" class="reconnect-banner hidden" role="alert">
+      <span id="reconnectText">Opponent disconnected — waiting 25s…</span>
+    </div>
+
+    <!-- Puzzle Info Bar -->
+    <div id="puzzleBar" class="puzzle-bar hidden">
+      <div class="puzzle-bar-info">
+        <strong id="puzzleTitle">Puzzle</strong>
+        <span id="puzzleGoal" class="puzzle-goal">Goal</span>
+      </div>
+      <div class="puzzle-bar-actions">
+        <span id="puzzleMovesLeft" class="corner-badge badge-amber">1 move</span>
+        <button id="puzzleHintBtn" class="btn btn-ghost btn-xs" type="button">Hint</button>
+        <button id="puzzleRetryBtn" class="btn btn-secondary btn-xs" type="button">Retry</button>
+      </div>
+    </div>
+
+    <!-- Floating Reactions Overlay -->
+    <div id="reactionLayer" class="reaction-layer" aria-hidden="true"></div>
+
+    <!-- Main Game Stage (side-by-side on phone landscape!) -->
+    <main class="game-stage">
+      <div class="board-wrap">
+        <canvas id="gameCanvas" aria-label="Ludo game board"></canvas>
+        <!-- 2-Step Onboarding Hint (auto-dismisses after first completed turn) -->
+        <div id="onboardingHint" class="onboarding-hint hidden" role="status">
+          <span id="onboardingStepText">1/2: Pull back or tap Roll</span>
+          <button id="onboardingDismissBtn" class="btn btn-ghost btn-xs" type="button">Got it</button>
+        </div>
+      </div>
+
+      <!-- Controls & Status Dock -->
+      <aside class="game-dock">
+        <div id="turnStatusBar" class="turn-status-bar" aria-live="polite">
+          <span id="turnDot" class="turn-color-dot"></span>
+          <span id="turnStatusText">Your turn — Roll the die!</span>
+          <span id="recentRollsStrip" class="recent-rolls" title="Last 5 rolls"></span>
+        </div>
+        <div id="eventFeedLine" class="event-feed-line">Ready to roll!</div>
+
+        <div id="playersStrip" class="players-strip"></div>
+
+        <div class="throw-controls">
+          <button id="rollBtn" class="btn btn-gold btn-lg roll-btn" type="button">
+            <span class="roll-die-glyph">⚄</span>
+            <span id="rollBtnLabel">Roll Die</span>
+          </button>
+          <div class="slider-row">
+            <label for="powerSlider" class="slider-label">Throw</label>
+            <input id="powerSlider" class="power-slider" type="range" min="25" max="100" value="72" />
+            <span id="powerReadout" class="slider-pct">72%</span>
+          </div>
+        </div>
+
+        <!-- Quick Emoji Reactions + Callout Phrases -->
+        <div id="reactionBar" class="reaction-bar" aria-label="Quick reactions"></div>
+        <div id="calloutBar" class="callout-bar" aria-label="Quick callouts"></div>
+      </aside>
+    </main>
+
+    <!-- Collapsible Chat Drawer (bottom sheet on phones) -->
+    <aside id="chatDrawer" class="chat-drawer hidden" aria-label="Room chat">
+      <div class="chat-header">
+        <strong>Room Chat</strong>
+        <button id="closeChatBtn" class="btn btn-ghost btn-xs" type="button">✕</button>
+      </div>
+      <div id="chatMessages" class="chat-messages"></div>
+      <form id="chatForm" class="chat-form">
+        <input id="chatInput" class="text-input" type="text" maxlength="180" placeholder="Say something nice…" autocomplete="off" />
+        <button class="btn btn-gold btn-sm" type="submit">Send</button>
+      </form>
+    </aside>
+  </div>
+
+  <!-- ================= MODALS ================= -->
+  <!-- Quick Match Radar Modal -->
+  <div id="matchmakingModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mmTitle">
+    <div class="modal-card modal-compact">
+      <h2 id="mmTitle" class="modal-title">Searching for Opponent…</h2>
+      <div class="radar">
+        <div class="radar-ring"></div>
+        <div class="radar-ring radar-ring-2"></div>
+        <div class="radar-sweep"></div>
+        <div class="radar-core">🎲</div>
+      </div>
+      <p id="mmElapsed" class="muted">Elapsed: 0s</p>
+      <div id="mmBotOffer" class="bot-offer hidden">
+        <p>Queue looks quiet right now — want to start vs AI immediately?</p>
+        <button id="mmAcceptBotBtn" class="btn btn-gold btn-block" type="button">Play vs Club AI Now</button>
+      </div>
+      <button id="mmCancelBtn" class="btn btn-secondary btn-block" type="button">Cancel Search</button>
+    </div>
+  </div>
+
+  <!-- Player Profile Modal (Customize + Stats & Badges) -->
+  <div id="profileModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="profileTitle" class="modal-title">Player Profile</h2>
+        <button id="closeProfileBtn" class="btn btn-ghost btn-xs" type="button">✕</button>
+      </div>
+      <div class="tabs">
+        <button type="button" class="tab-btn active" data-tab="customize">Customize</button>
+        <button type="button" class="tab-btn" data-tab="stats">Stats &amp; Badges</button>
+      </div>
+      <div id="tabCustomize" class="tab-panel">
+        <label class="field-label">Display Name
+          <input id="profileNameInput" class="text-input" type="text" maxlength="20" placeholder="Your name" />
+        </label>
+        <div class="field-label">Avatar Emblem</div>
+        <div id="avatarPicker" class="avatar-picker"></div>
+        <div class="field-label">Piece Skin (Live Preview)</div>
+        <div id="skinPicker" class="skin-picker"></div>
+        <div class="field-label">Dice Skin</div>
+        <div id="diceSkinPicker" class="dice-skin-picker"></div>
+        <div class="field-label">Gameplay &amp; Accessibility</div>
+        <div class="prefs-grid">
+          <label class="toggle-chip"><input type="checkbox" id="prefAutoMove" checked /><span>Auto-move single</span></label>
+          <label class="toggle-chip"><input type="checkbox" id="prefDangerHalos" checked /><span>Danger halos</span></label>
+          <label class="toggle-chip"><input type="checkbox" id="prefColorBlind" /><span>Shapes (CB)</span></label>
+          <label class="toggle-chip"><input type="checkbox" id="prefReducedMotion" /><span>Reduced motion</span></label>
+        </div>
+      </div>
+      <div id="tabStats" class="tab-panel hidden">
+        <div id="statsSummaryGrid" class="stats-summary-grid"></div>
+        <h3 class="mini-title">Achievements</h3>
+        <div id="achievementsGrid" class="achievements-grid"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="profileDoneBtn" class="btn btn-gold btn-block" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Leaderboard Modal -->
+  <div id="leaderboardModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="lbTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="lbTitle" class="modal-title">Global Leaderboard</h2>
+        <button id="closeLeaderboardBtn" class="btn btn-ghost btn-xs" type="button">✕</button>
+      </div>
+      <p class="muted small-note">Only genuine human-vs-human matches count toward online ELO.</p>
+      <div id="leaderboardList" class="leaderboard-list"></div>
+      <div class="modal-footer">
+        <button id="lbCloseDoneBtn" class="btn btn-secondary btn-block" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Puzzles Browser Modal -->
+  <div id="puzzlesModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="puzModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="puzModalTitle" class="modal-title">Tactical Puzzles</h2>
+        <button id="closePuzzlesBtn" class="btn btn-ghost btn-xs" type="button">✕</button>
+      </div>
+      <div id="puzzlesGrid" class="puzzles-grid"></div>
+    </div>
+  </div>
+
+  <!-- Undo Request Modal (human-vs-human online rooms) -->
+  <div id="undoModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-compact">
+      <h2 class="modal-title">Undo Request</h2>
+      <p id="undoModalText">Opponent asked to undo the last turn.</p>
+      <div class="modal-btn-row">
+        <button id="undoDeclineBtn" class="btn btn-secondary" type="button">Decline</button>
+        <button id="undoAcceptBtn" class="btn btn-gold" type="button">Accept</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Victory / Round-Over Popup -->
+  <div id="victoryModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="victoryTitle">
+    <div class="modal-card modal-compact victory-card">
+      <div class="victory-crown">👑</div>
+      <h2 id="victoryTitle" class="modal-title">Victory!</h2>
+      <p id="victorySubtitle" class="victory-winner">Winner Name</p>
+      <div id="victoryEloBadge" class="elo-delta-badge hidden">+16 ELO</div>
+      <p id="victoryH2hLine" class="muted small-note hidden"></p>
+      <div id="victoryBreakdown" class="victory-breakdown"></div>
+      <div class="victory-actions">
+        <button id="victoryShareBtn" class="btn btn-primary btn-block" type="button">Share Result</button>
+        <button id="victoryRematchBtn" class="btn btn-gold btn-block" type="button">Rematch</button>
+        <button id="victoryLobbyBtn" class="btn btn-secondary btn-block" type="button">Back to Lobby</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rules Guide Modal -->
+  <div id="rulesetsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="rulesetsTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="rulesetsTitle" class="modal-title">Rules Guide</h2>
+        <button id="closeRulesetsBtn" class="btn btn-ghost btn-xs" type="button">✕</button>
+      </div>
+      <div class="rules-guide-list">
+        <div class="rule-def-card">
+          <strong>Classic</strong>
+          <p>Traditional Ludo: roll a <b>6</b> to exit base, safe stars &amp; start squares protect single pawns, get a bonus roll on <b>6</b>, <b>capture</b>, or <b>reaching Home</b>, and land with an <b>exact roll</b> to finish all 4 pawns first.</p>
+        </div>
+        <div class="rule-def-card">
+          <strong>Fast · Points</strong>
+          <p>Quick scoring variant: start with <b>1 pawn already out</b>, exit base on <b>1 or 6</b>, and earn points — <b>+1</b>/step, <b>+5</b> exit base, <b>+6</b> safe star, <b>+25</b> capture, <b>+15</b> home stretch, <b>+50</b> Home. Highest score at the turn limit (or first to finish all 4) wins.</p>
+        </div>
+        <div class="rule-def-card">
+          <strong>Strict Mode (3×6 &amp; Blockades)</strong>
+          <p>Tournament toggle: rolling <b>three 6s in a row</b> forfeits your turn, and <b>two own pawns</b> on the same outer square form a blockade opponents cannot pass or capture.</p>
+        </div>
+        <div class="rule-def-card">
+          <strong>2× Dice (Double Dice)</strong>
+          <p>Roll <b>two dice</b> each turn and split them across different pawns (or combine them step by step). Earn a bonus roll on double-6, capture, or reaching Home.</p>
+        </div>
+        <div class="rule-def-card">
+          <strong>Play for Podium (4P &amp; 6P)</strong>
+          <p>When someone finishes all 4 pawns first, they receive the <b>🥇 1st</b> medal and the remaining players keep playing to decide <b>🥈 2nd</b>, <b>🥉 3rd</b>, and full rankings.</p>
+        </div>
+        <div class="rule-def-card">
+          <strong>Best of 3 Series</strong>
+          <p>Tracks cumulative wins across rematches so the series champion is crowned cleanly.</p>
+        </div>
+        <div class="rule-def-card">
+          <strong>4P Square vs 6P Board</strong>
+          <p><b>2–4 players</b> play on the classic 15×15 board (52 outer squares, 8 safe spots). <b>5–6 players</b> play on the 12-sided board (78 outer squares, 6 rows per arm, 12 safe spots, plus <b>3v3 Teams</b>).</p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="rulesetsDoneBtn" class="btn btn-secondary btn-block" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- iOS Safari Add to Home Screen Guide -->
+  <div id="iosInstallModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-compact">
+      <h2 class="modal-title">Install on iPhone / iPad</h2>
+      <ol class="ios-steps">
+        <li>Tap the <strong>Share</strong> icon in Safari's toolbar.</li>
+        <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+        <li>Tap <strong>Add</strong> for full-screen offline play!</li>
+      </ol>
+      <button id="iosCloseBtn" class="btn btn-gold btn-block" type="button">Got it</button>
+    </div>
+  </div>
+
+  <!-- Shared Deterministic Core -->
+  <script src="/shared/constants.js"></script>
+  <script src="/shared/physics.js"></script>
+  <script src="/shared/rules.js"></script>
+  <script src="/shared/bot.js"></script>
+  <!-- Frontend Modules -->
+  <script src="/textures.js"></script>
+  <script src="/renderer.js"></script>
+  <script src="/audio.js"></script>
+  <script src="/net.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

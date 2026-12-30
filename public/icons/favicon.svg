@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5a3620"/>
+      <stop offset="100%" stop-color="#2b190e"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <rect x="7" y="7" width="50" height="50" rx="8" fill="#f7eed9" stroke="#d9a84e" stroke-width="2.5"/>
+  <rect x="10" y="10" width="20" height="20" rx="4" fill="#2e8b57"/>
+  <rect x="34" y="10" width="20" height="20" rx="4" fill="#e0a922"/>
+  <rect x="10" y="34" width="20" height="20" rx="4" fill="#cf3d38"/>
+  <rect x="34" y="34" width="20" height="20" rx="4" fill="#2b74d8"/>
+  <rect x="22" y="22" width="20" height="20" rx="4" fill="#fffaf0" stroke="#c89e4b" stroke-width="1.5"/>
+  <circle cx="28" cy="27.5" r="2" fill="#a82020"/>
+  <circle cx="36" cy="27.5" r="2" fill="#a82020"/>
+  <circle cx="28" cy="32" r="2" fill="#a82020"/>
+  <circle cx="36" cy="32" r="2" fill="#a82020"/>
+  <circle cx="28" cy="36.5" r="2" fill="#a82020"/>
+  <circle cx="36" cy="36.5" r="2" fill="#a82020"/>
+</svg>
