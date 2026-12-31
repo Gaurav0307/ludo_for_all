@@ -2,7 +2,7 @@
 
 // Versioned Service Worker for Ludo Royale PWA.
 // Bump CACHE_NAME whenever cached frontend assets change.
-const CACHE_NAME = 'ludo-royale-v26';
+const CACHE_NAME = 'ludo-royale-v27';
 
 const APP_SHELL = [
   '/',
@@ -72,11 +72,13 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          }
           return res;
         })
-        .catch(() => caches.match('/index.html') || caches.match('/'))
+        .catch(async () => (await caches.match(req)) || (await caches.match('/index.html')) || (await caches.match('/')))
     );
     return;
   }

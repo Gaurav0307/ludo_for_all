@@ -37,7 +37,7 @@ built with pure **Node.js** and **zero external runtime dependencies**.
 - **Zero runtime dependencies** — pure Node.js HTTP server, custom RFC 6455 WebSocket engine (with fragmentation & ping/pong keepalive), atomic JSON ELO store, and vanilla HTML5 Canvas / CSS / ES6 JS frontend (no build step!).
 - **Dual Board Geometry** — seamless **4-Player classic 15×15 square board** (52 outer squares, 8 safe spots) and **6-Player 12-sided dodecagonal board** (78 outer squares, 6 radial rows per arm, 12 safe spots, plus **3v3 Teams**), both sharing the same crisp, clean grid pattern with outer player nameplate tabs.
 - **Tactile Realism & Game Feel** — high-DPI procedural boards, **2.5D sculpted turned pawns**, 8× sub-stepped deterministic die throw physics, drag-to-throw aim guide (local player only, with bank bounce preview & cancel dead zone), smooth board auto-rotation, velocity-scaled Web Audio foley, haptics, `0.6×` slow-motion last-turn replay, particles, danger halos, and victory confetti.
-- **Offline-First Installable PWA** — full-screen standalone manifest, app shortcuts, custom generated PNG icons (`180`, `192`, `512`, `maskable-512`) + SVG favicon, versioned service worker (`ludo-royale-v26`), update refresh banner, Screen Wake Lock, auto-saved local match resume, and iOS Safari *Add to Home Screen* guide.
+- **Offline-First Installable PWA** — full-screen standalone manifest, app shortcuts, custom generated PNG icons (`180`, `192`, `512`, `maskable-512`) + SVG favicon, versioned service worker (`ludo-royale-v27`), update refresh banner, Screen Wake Lock, auto-saved local match resume, and iOS Safari *Add to Home Screen* guide.
 - **Mobile-First Responsive Design** — crafted for desktop (`1100×800`), small portrait phones (`360×800`), and compact phone landscape (`844×390`) with `viewport-fit=cover`, safe-area insets, dark-themed modal scrollbars, and sticky modal footers.
 - **Fair Competitive Rankings** — persistent online ELO leaderboard strictly counts **genuine human-vs-human matches** (no bot farming or duplicate profile IDs).
 
@@ -233,7 +233,7 @@ ludo_for_all/
 │   ├── net.js                 # Auto-reconnecting WS client, ping RTT & offline detection
 │   ├── app.js                 # State controller, local/online flows, PWA hooks, resume
 │   ├── manifest.json          # Standalone PWA manifest & quick-launch shortcuts
-│   ├── sw.js                  # Versioned Service Worker (ludo-royale-v26)
+│   ├── sw.js                  # Versioned Service Worker (ludo-royale-v27)
 │   └── icons/                 # favicon.svg + 180 / 192 / 512 / maskable-512 PNGs
 ├── scripts/
 │   └── generate-icons.js      # Procedural PNG app icon generator (zero dependencies)
