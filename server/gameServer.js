@@ -11,6 +11,8 @@
 // - Turn timers, rate limiting, per-IP room caps, skin preservation, host transfer
 
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const C = require('../shared/constants');
 const R = require('../shared/rules');
 const B = require('../shared/bot');
@@ -61,18 +63,95 @@ function generateToken() {
 }
 
 class GameServer {
-  constructor(wsServer, statsStore) {
+  constructor(wsServer, statsStore, { roomsFilePath = null } = {}) {
     this.ws = wsServer;
     this.stats = statsStore;
+    this.roomsFilePath = roomsFilePath;
     this.rooms = new Map();       // code -> Room
     this.sessions = new Map();    // sessionId -> Session
     this.reconnectMap = new Map(); // reconnectToken -> { code, playerId, timer, deadline }
     this.queue = [];              // [{ session, joinedAt, fallbackSent, timer }]
     this._botSeq = 0;
 
+    this._loadRooms();
     this.ws.on('connection', (client) => this._onConnection(client));
     this._cleanupTimer = setInterval(() => this._tick(), 1000);
     if (typeof this._cleanupTimer.unref === 'function') this._cleanupTimer.unref();
+  }
+
+  _saveRooms() {
+    if (!this.roomsFilePath) return;
+    try {
+      const dir = path.dirname(this.roomsFilePath);
+      fs.mkdirSync(dir, { recursive: true });
+      const list = [];
+      for (const r of this.rooms.values()) {
+        if (r.status === 'ended') continue;
+        list.push({
+          code: r.code,
+          creatorIp: r.creatorIp,
+          status: r.status,
+          hostId: r.hostId,
+          settings: r.settings,
+          players: r.players,
+          chat: r.chat.slice(-25),
+          roundNumber: r.roundNumber,
+          seriesWins: r.seriesWins || {},
+          gameState: r.gameState ? R.serializeState(r.gameState) : null,
+          savedAt: Date.now()
+        });
+      }
+      const tmp = `${this.roomsFilePath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ version: 1, rooms: list }, null, 2), 'utf8');
+      fs.renameSync(tmp, this.roomsFilePath);
+    } catch { /* ignore persistence errors */ }
+  }
+
+  _loadRooms() {
+    if (!this.roomsFilePath || !fs.existsSync(this.roomsFilePath)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.roomsFilePath, 'utf8'));
+      const now = Date.now();
+      for (const r of (raw.rooms || [])) {
+        if (!r || !r.code || !Array.isArray(r.players) || r.players.length === 0) continue;
+        if (now - (r.savedAt || 0) > 1000 * 60 * 60 * 12) continue; // expire rooms older than 12h
+        const room = {
+          code: r.code,
+          creatorIp: r.creatorIp || 'restored',
+          status: r.status || 'waiting',
+          hostId: r.hostId,
+          settings: this._sanitizeSettings(r.settings || {}),
+          players: r.players.map((p) => ({ ...p, connected: p.isBot ? true : false })),
+          sockets: new Set(),
+          spectators: new Set(),
+          chat: Array.isArray(r.chat) ? r.chat.slice(-25) : [],
+          gameState: r.gameState || null,
+          undoSnapshots: [],
+          undoPending: null,
+          rematchReady: new Set(),
+          rematchTimer: null,
+          rematchDeadline: null,
+          turnTimerHandle: null,
+          turnDeadline: null,
+          botTimerHandle: null,
+          reconnectNotice: null,
+          roundNumber: r.roundNumber || 1,
+          seriesWins: r.seriesWins || {},
+          lastEloDeltas: null
+        };
+        this.rooms.set(room.code, room);
+        for (const p of room.players) {
+          if (!p.isBot && p.reconnectToken) {
+            this.reconnectMap.set(p.reconnectToken, {
+              code: room.code,
+              playerId: p.id,
+              timer: null,
+              deadline: now + 1000 * 60 * 60
+            });
+          }
+        }
+      }
+    } catch { /* ignore corrupted room file */ }
   }
 
   _onConnection(client) {
@@ -262,6 +341,12 @@ class GameServer {
         expiresAt: room.undoPending.expiresAt
       } : null,
       reconnectNotice: room.reconnectNotice || null,
+      rematchStatus: room.rematchDeadline ? {
+        readyCount: room.rematchReady ? room.rematchReady.size : 0,
+        totalCount: room.players.filter((p) => !p.isBot && p.connected).length,
+        readyIds: room.rematchReady ? Array.from(room.rematchReady) : [],
+        deadline: room.rematchDeadline
+      } : null,
       roundNumber: room.roundNumber,
       gameState: room.gameState ? R.serializeState(room.gameState) : null,
       lastEloDeltas: room.lastEloDeltas || null
@@ -432,6 +517,7 @@ class GameServer {
     this.rooms.set(code, room);
     session.roomCode = code;
     session.isSpectator = false;
+    this._saveRooms();
 
     this._send(session, {
       type: 'room_joined',
@@ -626,6 +712,7 @@ class GameServer {
     room.settings = next;
     this._broadcastRoom(room, { type: 'room_update', room: this._serializeRoom(room) });
     this._broadcastPublicRooms();
+    this._saveRooms();
   }
 
   _addBot(session, difficulty) {
@@ -637,6 +724,7 @@ class GameServer {
     room.players.sort((a, b) => a.seat - b.seat);
     this._broadcastRoom(room, { type: 'room_update', room: this._serializeRoom(room) });
     this._broadcastPublicRooms();
+    this._saveRooms();
   }
 
   _removePlayer(session, targetId) {
@@ -681,6 +769,7 @@ class GameServer {
     }
     room.players.sort((a, b) => a.seat - b.seat);
     this._broadcastRoom(room, { type: 'room_update', room: this._serializeRoom(room) });
+    this._saveRooms();
   }
 
   _startGame(session) {
@@ -704,6 +793,9 @@ class GameServer {
     room.undoSnapshots = [];
     room.undoPending = null;
     room.lastEloDeltas = null;
+    if (room.rematchTimer) { clearTimeout(room.rematchTimer); room.rematchTimer = null; }
+    room.rematchReady = new Set();
+    room.rematchDeadline = null;
     room.gameState = R.createGameState({
       players: room.players.map((p) => ({
         id: p.id,
@@ -734,6 +826,7 @@ class GameServer {
       room: this._serializeRoom(room)
     });
     this._broadcastPublicRooms();
+    this._saveRooms();
     this._scheduleTurnOrBot(room);
   }
 
@@ -745,6 +838,10 @@ class GameServer {
     if (room.botTimerHandle) {
       clearTimeout(room.botTimerHandle);
       room.botTimerHandle = null;
+    }
+    if (room.rematchTimer) {
+      clearTimeout(room.rematchTimer);
+      room.rematchTimer = null;
     }
     room.turnDeadline = null;
   }
@@ -981,6 +1078,7 @@ class GameServer {
       room: this._serializeRoom(room)
     });
     this._broadcastPublicRooms();
+    this._saveRooms();
   }
 
   _handleRequestUndo(session) {
@@ -1043,10 +1141,11 @@ class GameServer {
     this._scheduleTurnOrBot(room);
   }
 
-  _handleRematch(session) {
-    const room = this.rooms.get(session.roomCode);
+  _executeRematch(room) {
     if (!room || room.status !== 'finished') return;
-    if (session.isSpectator) return;
+    if (room.rematchTimer) { clearTimeout(room.rematchTimer); room.rematchTimer = null; }
+    room.rematchReady = new Set();
+    room.rematchDeadline = null;
 
     // Swap/rotate colors/seats cleanly for rematch!
     if (room.players.length === 2) {
@@ -1066,6 +1165,44 @@ class GameServer {
     room.players.sort((a, b) => a.seat - b.seat);
     room.roundNumber += 1;
     this._beginMatch(room);
+  }
+
+  _handleRematch(session) {
+    const room = this.rooms.get(session.roomCode);
+    if (!room || room.status !== 'finished') return;
+    if (session.isSpectator) return;
+
+    const connectedHumans = room.players.filter((p) => !p.isBot && p.connected);
+    if (connectedHumans.length <= 1) {
+      this._executeRematch(room);
+      return;
+    }
+
+    room.rematchReady = room.rematchReady || new Set();
+    room.rematchReady.add(session.id);
+
+    if (room.rematchReady.size >= connectedHumans.length) {
+      this._executeRematch(room);
+      return;
+    }
+
+    if (!room.rematchTimer) {
+      room.rematchDeadline = Date.now() + 6000;
+      room.rematchTimer = setTimeout(() => {
+        room.rematchTimer = null;
+        if (room.status === 'finished') this._executeRematch(room);
+      }, 6000);
+      if (typeof room.rematchTimer.unref === 'function') room.rematchTimer.unref();
+    }
+
+    this._broadcastRoom(room, {
+      type: 'rematch_status',
+      readyCount: room.rematchReady.size,
+      totalCount: connectedHumans.length,
+      readyIds: Array.from(room.rematchReady),
+      deadline: room.rematchDeadline,
+      room: this._serializeRoom(room)
+    });
   }
 
   _handleChat(session, rawText) {
@@ -1156,9 +1293,11 @@ class GameServer {
       this._broadcastRoom(room, { type: 'room_update', room: this._serializeRoom(room) });
     }
     this._broadcastPublicRooms();
+    this._saveRooms();
   }
 
   _onDisconnect(session) {
+    if (this._shuttingDown) return;
     this._dequeueQuickMatch(session);
     this.sessions.delete(session.id);
 
@@ -1296,6 +1435,8 @@ class GameServer {
   }
 
   shutdown() {
+    this._shuttingDown = true;
+    this._saveRooms();
     clearInterval(this._cleanupTimer);
     for (const room of this.rooms.values()) {
       this._clearRoomTimers(room);

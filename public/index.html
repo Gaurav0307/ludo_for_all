@@ -219,6 +219,7 @@
           <span id="waitingStatusBadge" class="corner-badge badge-emerald">Waiting</span>
         </div>
         <div id="seatGrid" class="seat-grid"></div>
+        <p id="seatSwapHint" class="muted small-note seat-swap-hint hidden">Tip: Host can tap two seats to swap positions or teams.</p>
         <div id="hostControls" class="host-controls">
           <div class="host-settings-grid">
             <label>Visibility
@@ -259,6 +260,24 @@
                 <option value="30" selected>30s</option>
                 <option value="45">45s</option>
                 <option value="0">Off</option>
+              </select>
+            </label>
+            <label>2× Dice
+              <select id="roomDoubleDiceSelect" class="select-input">
+                <option value="0">Single Die</option>
+                <option value="1">2× Dice</option>
+              </select>
+            </label>
+            <label>Podium
+              <select id="roomPodiumSelect" class="select-input">
+                <option value="1" selected>Play for Podium</option>
+                <option value="0">First Win Ends</option>
+              </select>
+            </label>
+            <label>Series
+              <select id="roomSeriesSelect" class="select-input">
+                <option value="1" selected>Single Match</option>
+                <option value="3">Best of 3</option>
               </select>
             </label>
           </div>
@@ -426,6 +445,18 @@
           <label class="toggle-chip"><input type="checkbox" id="prefColorBlind" /><span>Shapes (CB)</span></label>
           <label class="toggle-chip"><input type="checkbox" id="prefReducedMotion" /><span>Reduced motion</span></label>
         </div>
+        <div class="field-label">Sync Account (Optional)</div>
+        <div class="account-box">
+          <div id="accountStatusLine" class="muted small-note">Playing as guest — claim a handle to sync ELO across devices.</div>
+          <div class="account-row">
+            <input id="accountHandleInput" class="text-input" type="text" maxlength="20" placeholder="@handle" autocomplete="username" />
+            <input id="accountPassInput" class="text-input" type="password" maxlength="32" placeholder="Passcode (4+)" autocomplete="current-password" />
+          </div>
+          <div class="account-row">
+            <button id="accountRegisterBtn" class="btn btn-secondary btn-sm" type="button">Claim Handle</button>
+            <button id="accountLoginBtn" class="btn btn-primary btn-sm" type="button">Sign In</button>
+          </div>
+        </div>
       </div>
       <div id="tabStats" class="tab-panel hidden">
         <div id="statsSummaryGrid" class="stats-summary-grid"></div>
@@ -483,8 +514,10 @@
       <h2 id="victoryTitle" class="modal-title">Victory!</h2>
       <p id="victorySubtitle" class="victory-winner">Winner Name</p>
       <div id="victoryEloBadge" class="elo-delta-badge hidden">+16 ELO</div>
+      <div id="victorySeriesBoard" class="series-board hidden"></div>
       <p id="victoryH2hLine" class="muted small-note hidden"></p>
       <div id="victoryBreakdown" class="victory-breakdown"></div>
+      <p id="victoryRematchNote" class="rematch-note hidden"></p>
       <div class="victory-actions">
         <button id="victoryShareBtn" class="btn btn-primary btn-block" type="button">Share Result</button>
         <button id="victoryRematchBtn" class="btn btn-gold btn-block" type="button">Rematch</button>

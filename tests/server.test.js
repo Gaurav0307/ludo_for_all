@@ -291,3 +291,85 @@ test('WS integration: fragmentation, ping/pong, Quick Match, skin preservation, 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('accounts register/login, room persistence across restart, and partial settings keep Best-of-3', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ludo-persist-'));
+  const statsFile = path.join(tmpDir, 'stats.json');
+  const roomsFile = path.join(tmpDir, 'rooms.json');
+
+  const httpPost = (port, urlPath, body) => new Promise((resolve, reject) => {
+    const payload = Buffer.from(JSON.stringify(body), 'utf8');
+    const req = http.request({
+      host: '127.0.0.1',
+      port,
+      path: urlPath,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': payload.length }
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+    });
+    req.on('error', reject);
+    req.write(payload);
+    req.end();
+  });
+
+  const app1 = createAppServer({ statsFilePath: statsFile, roomsFilePath: roomsFile });
+  await new Promise((r) => app1.server.listen(0, '127.0.0.1', r));
+  const port1 = app1.server.address().port;
+
+  let roomCode;
+  try {
+    // Register & login account
+    const reg = await httpPost(port1, '/api/account/register', { handle: 'royal_ace', passcode: '1234', profile: { name: 'Royal Ace', avatar: 'knight', skin: 'crown' } });
+    assert.equal(reg.status, 200);
+    assert.equal(reg.json.ok, true);
+    assert.equal(reg.json.handle, 'royal_ace');
+
+    const bad = await httpPost(port1, '/api/account/login', { handle: 'royal_ace', passcode: 'wrong' });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.json.ok, false);
+
+    const good = await httpPost(port1, '/api/account/login', { handle: 'royal_ace', passcode: '1234' });
+    assert.equal(good.status, 200);
+    assert.equal(good.json.profile.name, 'Royal Ace');
+
+    // Create Best-of-3 public room & update unrelated setting (verify matchLength preserved!)
+    const ws1 = await createTestWSClient(port1);
+    await ws1.waitFor('welcome');
+    ws1.sendJSON({ type: 'create_room', settings: { visibility: 'public', maxPlayers: 4, matchLength: 3, doubleDice: true }, profile: { name: 'HostPersist' } });
+    const joined = await ws1.waitFor('room_joined');
+    roomCode = joined.room.code;
+    assert.equal(joined.room.settings.matchLength, 3);
+    assert.equal(joined.room.settings.doubleDice, true);
+
+    ws1.sendJSON({ type: 'update_settings', settings: { turnTimer: 45 } });
+    const upd = await ws1.waitFor('room_update');
+    assert.equal(upd.room.settings.turnTimer, 45);
+    assert.equal(upd.room.settings.matchLength, 3);
+    assert.equal(upd.room.settings.doubleDice, true);
+    // Simulate real server restart: shut down server BEFORE client socket closes
+    app1.closeAll();
+    ws1.close();
+  } finally {
+    app1.closeAll();
+  }
+
+  // Reload fresh server instance pointing at same files!
+  const app2 = createAppServer({ statsFilePath: statsFile, roomsFilePath: roomsFile });
+  await new Promise((r) => app2.server.listen(0, '127.0.0.1', r));
+  const port2 = app2.server.address().port;
+  try {
+    const loginAfterRestart = await httpPost(port2, '/api/account/login', { handle: 'royal_ace', passcode: '1234' });
+    assert.equal(loginAfterRestart.status, 200);
+    assert.equal(loginAfterRestart.json.profile.skin, 'crown');
+
+    const roomsAfterRestart = await httpGet(port2, '/api/rooms');
+    const list = JSON.parse(roomsAfterRestart.body.toString()).rooms;
+    assert.ok(list.some((r) => r.code === roomCode), 'Public room must survive server restart!');
+  } finally {
+    app2.closeAll();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

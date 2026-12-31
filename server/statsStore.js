@@ -5,14 +5,23 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const DEFAULT_ELO = 1200;
 const K_FACTOR = 32;
 
+function normalizeHandle(raw) {
+  return String(raw || '').toLowerCase().replace(/[^a-z0-9_.-]/g, '').slice(0, 20);
+}
+
+function hashPasscode(passcode, saltHex) {
+  return crypto.scryptSync(String(passcode || ''), Buffer.from(saltHex, 'hex'), 32).toString('hex');
+}
+
 class StatsStore {
   constructor(filePath = path.join(__dirname, '..', 'data', 'stats.json')) {
     this.filePath = filePath;
-    this.data = { version: 1, players: {}, matches: 0 };
+    this.data = { version: 1, players: {}, accounts: {}, matches: 0 };
     this._load();
   }
 
@@ -25,12 +34,13 @@ class StatsStore {
         this.data = {
           version: 1,
           players: parsed.players,
+          accounts: (parsed.accounts && typeof parsed.accounts === 'object') ? parsed.accounts : {},
           matches: Number(parsed.matches) || 0
         };
       }
     } catch {
       // If file is missing or corrupted, start cleanly without crashing
-      this.data = { version: 1, players: {}, matches: 0 };
+      this.data = { version: 1, players: {}, accounts: {}, matches: 0 };
     }
   }
 
@@ -158,6 +168,87 @@ class StatsStore {
     this.data.matches += 1;
     this._saveAtomic();
     return { ranked: true, mode, deltas };
+  }
+
+  registerAccount({ handle, passcode, profile = {} } = {}) {
+    const norm = normalizeHandle(handle);
+    if (norm.length < 3) return { ok: false, error: 'Handle must be at least 3 characters (letters, numbers, _ . -).' };
+    if (String(passcode || '').length < 4) return { ok: false, error: 'Passcode must be at least 4 characters.' };
+    if (this.data.accounts[norm]) return { ok: false, error: 'That handle is already taken.' };
+
+    const pid = (profile.id && /^[\w-]{3,48}$/.test(String(profile.id)))
+      ? String(profile.id)
+      : `acct_${crypto.randomBytes(8).toString('hex')}`;
+    const rec = this.getOrCreatePlayer({
+      id: pid,
+      name: profile.name || norm,
+      avatar: profile.avatar || 'crown',
+      skin: profile.skin || 'classic'
+    });
+    const salt = crypto.randomBytes(16).toString('hex');
+    this.data.accounts[norm] = {
+      handle: norm,
+      salt,
+      hash: hashPasscode(passcode, salt),
+      profileId: rec.id,
+      createdAt: Date.now()
+    };
+    this._saveAtomic();
+    return {
+      ok: true,
+      handle: norm,
+      profile: {
+        id: rec.id,
+        name: rec.name,
+        avatar: rec.avatar,
+        skin: rec.skin,
+        elo: rec.elo,
+        wins: rec.wins,
+        losses: rec.losses,
+        games: rec.games,
+        bestStreak: rec.bestStreak || 0,
+        captures: rec.captures || 0
+      }
+    };
+  }
+
+  loginAccount({ handle, passcode } = {}) {
+    const norm = normalizeHandle(handle);
+    const acct = this.data.accounts[norm];
+    if (!acct) return { ok: false, error: 'Account not found.' };
+    const candidate = Buffer.from(hashPasscode(passcode, acct.salt), 'hex');
+    const expected = Buffer.from(acct.hash, 'hex');
+    if (candidate.length !== expected.length || !crypto.timingSafeEqual(candidate, expected)) {
+      return { ok: false, error: 'Incorrect passcode.' };
+    }
+    const rec = this.data.players[acct.profileId] || {
+      id: acct.profileId,
+      name: norm,
+      avatar: 'crown',
+      skin: 'classic',
+      elo: DEFAULT_ELO,
+      wins: 0,
+      losses: 0,
+      games: 0,
+      bestStreak: 0,
+      captures: 0
+    };
+    return {
+      ok: true,
+      handle: norm,
+      profile: {
+        id: rec.id,
+        name: rec.name,
+        avatar: rec.avatar,
+        skin: rec.skin,
+        elo: rec.elo,
+        wins: rec.wins,
+        losses: rec.losses,
+        games: rec.games,
+        bestStreak: rec.bestStreak || 0,
+        captures: rec.captures || 0
+      }
+    };
   }
 
   getLeaderboard(limit = 50) {

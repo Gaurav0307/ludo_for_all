@@ -53,10 +53,35 @@ function resolveSafePath(baseDir, relPath) {
   return fullPath;
 }
 
-function createAppServer({ statsFilePath } = {}) {
+function readJSONBody(req, maxBytes = 16384) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new Error('Invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function createAppServer({ statsFilePath, roomsFilePath = null } = {}) {
   const statsStore = new StatsStore(statsFilePath);
   const wsServer = new WSServer({ path: '/ws', heartbeatInterval: 25000 });
-  const gameServer = new GameServer(wsServer, statsStore);
+  const gameServer = new GameServer(wsServer, statsStore, { roomsFilePath });
 
   const server = http.createServer((req, res) => {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -86,6 +111,18 @@ function createAppServer({ statsFilePath } = {}) {
         ok: true,
         ...statsStore.getLeaderboard(limit)
       });
+    }
+
+    if (req.method === 'POST' && (pathname === '/api/account/register' || pathname === '/api/account/login')) {
+      readJSONBody(req).then((body) => {
+        const result = pathname.endsWith('/register')
+          ? statsStore.registerAccount(body)
+          : statsStore.loginAccount(body);
+        sendJSON(res, result.ok ? 200 : 400, result);
+      }).catch((err) => {
+        sendJSON(res, 400, { ok: false, error: err.message || 'Bad request' });
+      });
+      return;
     }
 
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -163,7 +200,9 @@ function createAppServer({ statsFilePath } = {}) {
 if (require.main === module) {
   const PORT = Number(process.env.PORT) || 3000;
   const HOST = process.env.HOST || '0.0.0.0';
-  const app = createAppServer();
+  const app = createAppServer({
+    roomsFilePath: path.join(__dirname, 'data', 'rooms.json')
+  });
   app.server.listen(PORT, HOST, () => {
     console.log(`Ludo Royale server running at http://localhost:${PORT}`);
   });

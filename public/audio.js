@@ -106,16 +106,21 @@
     playDieBounce(speed = 0.6, kind = 'floor') {
       if (!this._ready()) return;
       const v = Math.min(1, Math.max(0.15, speed));
-      const freq = kind === 'rim' ? 320 + Math.random() * 140 : 185 + Math.random() * 95;
-      this._noiseBurst(0.035, 0.14 * v, kind === 'rim' ? 1650 : 980);
-      this._tone(freq, freq * 0.55, 0.055, 'triangle', 0.11 * v);
+      const isRim = kind === 'rim';
+      const f1 = isRim ? (420 + Math.random() * 140) : (230 + Math.random() * 90);
+      const f2 = isRim ? (980 + Math.random() * 220) : (520 + Math.random() * 140);
+      // Layered woody clack: hollow body + resonant knock + subtle felt brush
+      this._noiseBurst(isRim ? 0.028 : 0.042, 0.14 * v, isRim ? 1850 : 920);
+      this._tone(f1, f1 * 0.48, 0.06, 'triangle', 0.13 * v);
+      this._tone(f2, f2 * 0.62, 0.032, 'sine', 0.075 * v, 0.004);
     }
 
     playTokenHop(step = 0) {
       if (!this._ready()) return;
-      const base = 270 + Math.min(step, 8) * 18;
-      this._tone(base, base * 0.62, 0.065, 'sine', 0.11);
-      this._noiseBurst(0.025, 0.045, 720);
+      const base = 290 + Math.min(step, 8) * 20 + (Math.random() - 0.5) * 18;
+      this._tone(base, base * 0.58, 0.068, 'sine', 0.115);
+      this._tone(base * 2.1, base * 1.4, 0.025, 'triangle', 0.04);
+      this._noiseBurst(0.022, 0.05, 860);
     }
 
     playCapture() {
@@ -171,6 +176,23 @@
       ];
       for (const [f, d, dur] of fanfare) {
         this._tone(f, f, dur, 'triangle', 0.14, d);
+      }
+    }
+
+    playSeriesWin() {
+      if (!this._ready()) return;
+      const fanfare = [
+        [523.25, 0.00, 0.18],
+        [659.25, 0.11, 0.18],
+        [783.99, 0.22, 0.18],
+        [1046.5, 0.34, 0.24],
+        [987.77, 0.50, 0.15],
+        [1046.5, 0.62, 0.20],
+        [1318.5, 0.76, 0.70]
+      ];
+      for (const [f, d, dur] of fanfare) {
+        this._tone(f, f, dur, 'triangle', 0.15, d);
+        this._tone(f * 0.5, f * 0.5, dur, 'sine', 0.06, d);
       }
     }
 

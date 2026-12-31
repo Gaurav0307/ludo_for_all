@@ -13,7 +13,7 @@ built with pure **Node.js** and **zero external runtime dependencies**.
   <img src="https://img.shields.io/badge/WebSocket-RFC%206455-246bc7?style=for-the-badge" alt="RFC 6455 WebSocket" />
   <img src="https://img.shields.io/badge/PWA-Installable-7b3fb5?style=for-the-badge&logo=pwa&logoColor=white" alt="Installable PWA" />
   <img src="https://img.shields.io/badge/Players-2--6%20(Square%20%26%20Hex)-cf3832?style=for-the-badge" alt="2 to 6 Players" />
-  <img src="https://img.shields.io/badge/Tests-26%20Passing-23864d?style=for-the-badge" alt="26 Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-27%20Passing-23864d?style=for-the-badge" alt="27 Tests Passing" />
   <img src="https://img.shields.io/badge/License-MIT-ef7f1a?style=for-the-badge" alt="MIT License" />
 </p>
 
@@ -37,7 +37,7 @@ built with pure **Node.js** and **zero external runtime dependencies**.
 - **Zero runtime dependencies** — pure Node.js HTTP server, custom RFC 6455 WebSocket engine (with fragmentation & ping/pong keepalive), atomic JSON ELO store, and vanilla HTML5 Canvas / CSS / ES6 JS frontend (no build step!).
 - **Dual Board Geometry** — seamless **4-Player classic 15×15 square board** (52 outer squares, 8 safe spots) and **6-Player 12-sided dodecagonal board** (78 outer squares, 6 radial rows per arm, 12 safe spots, plus **3v3 Teams**), both sharing the same crisp, clean grid pattern with outer player nameplate tabs.
 - **Tactile Realism & Game Feel** — high-DPI procedural boards, **2.5D sculpted turned pawns**, 8× sub-stepped deterministic die throw physics, drag-to-throw aim guide (local player only, with bank bounce preview & cancel dead zone), smooth board auto-rotation, velocity-scaled Web Audio foley, haptics, `0.6×` slow-motion last-turn replay, particles, danger halos, and victory confetti.
-- **Offline-First Installable PWA** — full-screen standalone manifest, app shortcuts, custom generated PNG icons (`180`, `192`, `512`, `maskable-512`) + SVG favicon, versioned service worker (`ludo-royale-v24`), update refresh banner, Screen Wake Lock, auto-saved local match resume, and iOS Safari *Add to Home Screen* guide.
+- **Offline-First Installable PWA** — full-screen standalone manifest, app shortcuts, custom generated PNG icons (`180`, `192`, `512`, `maskable-512`) + SVG favicon, versioned service worker (`ludo-royale-v26`), update refresh banner, Screen Wake Lock, auto-saved local match resume, and iOS Safari *Add to Home Screen* guide.
 - **Mobile-First Responsive Design** — crafted for desktop (`1100×800`), small portrait phones (`360×800`), and compact phone landscape (`844×390`) with `viewport-fit=cover`, safe-area insets, dark-themed modal scrollbars, and sticky modal footers.
 - **Fair Competitive Rankings** — persistent online ELO leaderboard strictly counts **genuine human-vs-human matches** (no bot farming or duplicate profile IDs).
 
@@ -60,7 +60,7 @@ npm start
 | Command | Description |
 | :--- | :--- |
 | `npm start` | Start the HTTP + WebSocket server (`server.js`) |
-| `npm test` | Run the automated `node:test` suite (`26` tests) |
+| `npm test` | Run the automated `node:test` suite (`27` tests) |
 | `npm run icons` | Regenerate all custom PNG app icons via `scripts/generate-icons.js` |
 
 ### Environment Variables
@@ -233,7 +233,7 @@ ludo_for_all/
 │   ├── net.js                 # Auto-reconnecting WS client, ping RTT & offline detection
 │   ├── app.js                 # State controller, local/online flows, PWA hooks, resume
 │   ├── manifest.json          # Standalone PWA manifest & quick-launch shortcuts
-│   ├── sw.js                  # Versioned Service Worker (ludo-royale-v24)
+│   ├── sw.js                  # Versioned Service Worker (ludo-royale-v26)
 │   └── icons/                 # favicon.svg + 180 / 192 / 512 / maskable-512 PNGs
 ├── scripts/
 │   └── generate-icons.js      # Procedural PNG app icon generator (zero dependencies)
@@ -273,7 +273,7 @@ Run the full built-in Node.js test suite (`node:test` + `node:assert/strict`):
 npm test
 ```
 
-Covers **26 automated tests** across:
+Covers **27 automated tests** across:
 - Square (`52` cells) & 6P Hex (`78` cells) geometry, non-overlapping docks & board rotation
 - Deterministic 8× sub-stepped die physics & bank-bounce aim trajectory
 - Classic, Fast/Points, Strict (triple-6 & blockades), `2× Dice`, Podium, and 2v2 / 3v3 Teams rules

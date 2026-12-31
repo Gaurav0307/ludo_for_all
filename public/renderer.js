@@ -250,9 +250,9 @@
       }
     }
 
-    triggerShake(amount, isReplay = false) {
-      if (isReplay || this.reducedMotion) return; // Guard replays & reduced-motion from camera shake!
-      this.shakeMag = Math.max(this.shakeMag, amount);
+    triggerShake() {
+      // Board shake disabled
+      this.shakeMag = 0;
     }
 
     spawnRipple(row, col, color, maxRadiusCells = 1.15) {
@@ -466,11 +466,6 @@
       ctx.scale(this.dpr, this.dpr);
       ctx.clearRect(0, 0, size, size);
 
-      // Subtle camera shake (never active during replay)
-      if (this.shakeMag > 0 && !replayState) {
-        ctx.translate((Math.random() - 0.5) * this.shakeMag * 2, (Math.random() - 0.5) * this.shakeMag * 2);
-      }
-
       // 1. Pre-rendered high-DPI board texture rotated to active/local player's perspective
       const bt = (renderState && renderState.boardType) || this.boardType || 'square';
       this.boardType = bt;
@@ -641,7 +636,7 @@
 
     _drawSquareNameplates(ctx, state) {
       const active = R.getActivePlayer(state);
-      const tabW = this.cell * 5.2;
+      const tabW = this.cell * 5.75;
       const tabH = Math.max(15, Math.round(this.cssSize * 0.039));
 
       for (const p of state.players) {
@@ -662,11 +657,11 @@
         ctx.lineWidth = isActive ? 2.2 : 1.4;
         ctx.stroke();
 
-        const fontPx = Math.max(10, Math.round(tabH * 0.54));
+        const fontPx = Math.max(9, Math.round(tabH * 0.52));
         ctx.font = `${isActive ? '800' : '700'} ${fontPx}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const label = p.name.length > 13 ? p.name.slice(0, 12) + '…' : p.name;
+        const label = p.name.length > 15 ? p.name.slice(0, 14) + '…' : p.name;
         ctx.fillStyle = '#ffffff';
         ctx.fillText(label, cx, tabY + tabH / 2 + 0.5);
 
@@ -953,7 +948,8 @@
 
       if (animateActive && this.dieAnim) {
         const frames = this.dieAnim.sim.frames;
-        const idx = Math.min(frames.length - 1, Math.floor((this.dieAnim.elapsed / this.dieAnim.sim.duration) * (frames.length - 1)));
+        const prog = Math.min(1, this.dieAnim.elapsed / this.dieAnim.sim.duration);
+        const idx = Math.min(frames.length - 1, Math.floor(prog * (frames.length - 1)));
         const fr = frames[idx];
         const trayRadius = this.cell * 1.5;
         dx = fr.x * trayRadius;
@@ -963,6 +959,12 @@
         face = fr.face;
         scaleX = fr.scale * (1 + fr.squish);
         scaleY = fr.scale * (1 - fr.squish * 0.7);
+
+        // True 3D perspective-projected cube tumble while in the air!
+        if (!this.reducedMotion && prog < 0.84) {
+          this._draw3DTumblingDie(ctx, midX + dx, midY + dy, z, baseSize * fr.scale, fr.rx, fr.ry, fr.rz, this.dieAnim.sim.targetFace, dSkin);
+          return;
+        }
       }
 
       const cx = midX + dx;
@@ -1037,6 +1039,111 @@
         ctx.fill();
       }
       ctx.restore();
+    }
+
+    _draw3DTumblingDie(ctx, cx, cy, z, size, rx, ry, rz, targetFace, dSkin) {
+      const hs = size * 0.5;
+      const cxr = Math.cos(rx), sxr = Math.sin(rx);
+      const cyr = Math.cos(ry), syr = Math.sin(ry);
+      const czr = Math.cos(rz), szr = Math.sin(rz);
+
+      const rot = (x, y, zp) => {
+        // Rotate X
+        const y1 = y * cxr - zp * sxr;
+        const z1 = y * sxr + zp * cxr;
+        // Rotate Y
+        const x2 = x * cyr + z1 * syr;
+        const z2 = -x * syr + z1 * cyr;
+        // Rotate Z
+        return [x2 * czr - y1 * szr, x2 * szr + y1 * czr, z2];
+      };
+
+      const project = (p) => {
+        const fov = 3.4;
+        const s = fov / (fov - p[2] * 0.65);
+        return [cx + p[0] * hs * s, (cy - z) + p[1] * hs * s, p[2]];
+      };
+
+      // Assign standard opposite die faces summing to 7, with targetFace on +Z
+      const top = targetFace || 6;
+      const bot = 7 - top;
+      const sidePool = [1, 2, 3, 4, 5, 6].filter((v) => v !== top && v !== bot);
+      const faceDefs = [
+        { val: top, n: [0, 0, 1],  v: [[-1,-1, 1], [ 1,-1, 1], [ 1, 1, 1], [-1, 1, 1]] },
+        { val: bot, n: [0, 0,-1],  v: [[ 1,-1,-1], [-1,-1,-1], [-1, 1,-1], [ 1, 1,-1]] },
+        { val: sidePool[0], n: [ 1, 0, 0], v: [[ 1,-1, 1], [ 1,-1,-1], [ 1, 1,-1], [ 1, 1, 1]] },
+        { val: sidePool[3], n: [-1, 0, 0], v: [[-1,-1,-1], [-1,-1, 1], [-1, 1, 1], [-1, 1,-1]] },
+        { val: sidePool[1], n: [ 0,-1, 0], v: [[-1,-1,-1], [ 1,-1,-1], [ 1,-1, 1], [-1,-1, 1]] },
+        { val: sidePool[2], n: [ 0, 1, 0], v: [[-1, 1, 1], [ 1, 1, 1], [ 1, 1,-1], [-1, 1,-1]] }
+      ];
+
+      // Contact shadow beneath tumbling cube
+      ctx.save();
+      const shOffX = 4 + z * 0.36;
+      const shOffY = 8 + z * 0.58;
+      ctx.translate(cx + shOffX, cy + shOffY);
+      ctx.rotate(rz);
+      ctx.fillStyle = `rgba(6, 3, 1, ${Math.max(0.12, 0.30 - z * 0.004)})`;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, hs * 1.12, hs * 0.96, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      const visible = [];
+      for (const f of faceDefs) {
+        const rn = rot(f.n[0], f.n[1], f.n[2]);
+        if (rn[2] <= 0.02) continue;
+        const pts3 = f.v.map((p) => rot(p[0], p[1], p[2]));
+        const avgZ = (pts3[0][2] + pts3[1][2] + pts3[2][2] + pts3[3][2]) / 4;
+        const light = Math.max(0.32, Math.min(1.08, 0.58 + rn[2] * 0.44 - rn[0] * 0.16 - rn[1] * 0.22));
+        visible.push({ val: f.val, pts: pts3.map(project), avgZ, light });
+      }
+      visible.sort((a, b) => a.avgZ - b.avgZ);
+
+      for (const f of visible) {
+        const [p0, p1, p2, p3] = f.pts;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(p0[0], p0[1]);
+        ctx.lineTo(p1[0], p1[1]);
+        ctx.lineTo(p2[0], p2[1]);
+        ctx.lineTo(p3[0], p3[1]);
+        ctx.closePath();
+
+        // Fill base skin gradient modulated by 3D face lighting
+        ctx.fillStyle = f.light > 0.78 ? dSkin.topA : dSkin.topB;
+        ctx.fill();
+        if (f.light < 0.95) {
+          ctx.fillStyle = `rgba(12, 8, 4, ${((1 - f.light) * 0.45).toFixed(3)})`;
+          ctx.fill();
+        } else {
+          ctx.fillStyle = `rgba(255, 255, 245, ${((f.light - 0.92) * 0.85).toFixed(3)})`;
+          ctx.fill();
+        }
+        ctx.strokeStyle = dSkin.rim;
+        ctx.lineWidth = Math.max(1.2, size * 0.036);
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+
+        // Affine transform local [-1, 1] face coordinates onto projected quad to draw perspective-locked pips
+        const mx = (p0[0] + p1[0] + p2[0] + p3[0]) / 4;
+        const my = (p0[1] + p1[1] + p2[1] + p3[1]) / 4;
+        const ux = ((p1[0] + p2[0]) - (p0[0] + p3[0])) / 4;
+        const uy = ((p1[1] + p2[1]) - (p0[1] + p3[1])) / 4;
+        const vx = ((p3[0] + p2[0]) - (p0[0] + p1[0])) / 4;
+        const vy = ((p3[1] + p2[1]) - (p0[1] + p1[1])) / 4;
+
+        ctx.transform(ux, uy, vx, vy, mx, my);
+        const pips = PIP_LAYOUTS[f.val] || PIP_LAYOUTS[6];
+        const isAccent = f.val === 1 || f.val === 6;
+        ctx.fillStyle = isAccent ? dSkin.pipAccent : dSkin.pipDark;
+        for (const [px, py] of pips) {
+          ctx.beginPath();
+          ctx.arc(px * 0.92, py * 0.92, 0.21, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
     }
 
     _drawAimGuide(ctx, aimX, aimY, power, isCancel, isRemote) {

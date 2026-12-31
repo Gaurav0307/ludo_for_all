@@ -83,6 +83,25 @@ html, body {
     radial-gradient(ellipse at 32% 14%, rgba(255, 224, 168, 0.10) 0%, transparent 45%),
     radial-gradient(circle at 30% 10%, var(--bg-top) 0%, var(--bg-bottom) 74%);
   -webkit-tap-highlight-color: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(229, 182, 84, 0.42) rgba(12, 8, 5, 0.65);
+}
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  width: 8px;
+}
+html::-webkit-scrollbar-track,
+body::-webkit-scrollbar-track {
+  background: rgba(12, 8, 5, 0.65);
+}
+html::-webkit-scrollbar-thumb,
+body::-webkit-scrollbar-thumb {
+  background: rgba(229, 182, 84, 0.42);
+  border-radius: 999px;
+}
+html::-webkit-scrollbar-thumb:hover,
+body::-webkit-scrollbar-thumb:hover {
+  background: rgba(229, 182, 84, 0.68);
 }
 
 body.in-game {
@@ -577,7 +596,16 @@ body.in-game {
   border-radius: 12px;
   background: var(--surface-2);
   border: 2px solid transparent;
+  transition: transform 0.12s, box-shadow 0.15s, background 0.15s;
 }
+.seat-card.swappable { cursor: pointer; }
+.seat-card.swappable:hover { background: var(--surface-3); }
+.seat-card.swap-selected {
+  box-shadow: 0 0 0 2px var(--gold-bright), 0 8px 18px rgba(0,0,0,0.4);
+  background: rgba(229, 182, 84, 0.18);
+  transform: translateY(-1px);
+}
+.seat-swap-hint { margin: -6px 0 10px; text-align: center; }
 .seat-card-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .seat-card-left > div { min-width: 0; }
 .seat-name { font-weight: 700; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1023,7 +1051,13 @@ body.in-game {
   gap: 6px;
 }
 @media (max-width: 640px) and (orientation: portrait) {
-  .callout-bar { display: none; }
+  .callout-bar {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 0 2px 2px;
+  }
   .event-feed-line { display: none; }
 }
 
@@ -1564,6 +1598,42 @@ body.in-game {
   font-size: 0.82rem;
 }
 .victory-actions { display: flex; flex-direction: column; gap: 8px; }
+.series-board {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.series-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(229, 182, 84, 0.14);
+  border: 1px solid rgba(229, 182, 84, 0.45);
+  color: var(--gold-bright);
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+.rematch-note {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #8bf0b8;
+}
+.account-box {
+  background: var(--surface-2);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 12px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.account-row {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.account-row > * { flex: 1; min-width: 0; }
 
 .ios-steps {
   text-align: left;

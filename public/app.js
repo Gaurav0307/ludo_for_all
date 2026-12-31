@@ -160,7 +160,11 @@
   let mmTimer = null;
   let mmStartedAt = 0;
   let reconnectTickTimer = null;
+  let rematchTickTimer = null;
   let turnTimerTick = null;
+  let swapSelectedSeat = null;
+  let localSeriesWins = {};
+  let localRoundNumber = 1;
   let wakeLockSentinel = null;
   let deferredInstallPrompt = null;
   let swWaitingWorker = null;
@@ -445,6 +449,11 @@
     if ($('prefDangerHalos')) $('prefDangerHalos').checked = prefs.dangerHalos;
     if ($('prefColorBlind')) $('prefColorBlind').checked = prefs.colorBlind;
     if ($('prefReducedMotion')) $('prefReducedMotion').checked = prefs.reducedMotion;
+    if ($('accountStatusLine')) {
+      $('accountStatusLine').textContent = profile.handle
+        ? `Signed in as @${profile.handle} — ELO syncs across devices.`
+        : 'Playing as guest — claim a handle to sync ELO across devices.';
+    }
 
     // Stats tab
     const totalGames = localStats.games || 0;
@@ -583,10 +592,13 @@
   function clearOnlineTimers() {
     clearInterval(reconnectTickTimer);
     reconnectTickTimer = null;
+    clearInterval(rematchTickTimer);
+    rematchTickTimer = null;
     clearInterval(turnTimerTick);
     turnTimerTick = null;
     $('reconnectBanner')?.classList.add('hidden');
     $('turnTimerBadge')?.classList.add('hidden');
+    $('victoryRematchNote')?.classList.add('hidden');
     renderer.turnProgress = null;
   }
 
@@ -596,6 +608,7 @@
     cancelReplay();
     pendingAnimLock = false;
     selectedDieIndex = 0;
+    swapSelectedSeat = null;
     victoryCelebratedKey = null;
     lastTurnSnapshot = null;
     localUndoStack = [];
@@ -604,6 +617,7 @@
     renderer.hoverToken = null;
     renderer.updateRemoteAim(null);
     $('chatDrawer')?.classList.add('hidden');
+    if ($('victoryRematchBtn')) $('victoryRematchBtn').disabled = false;
     closeModal('victoryModal');
     closeModal('undoModal');
   }
@@ -669,7 +683,8 @@
       mode,
       matchLength: selectedSeries ? 3 : 1,
       turnTimer: 0,
-      seed: Date.now() & 0x7fffffff
+      seed: Date.now() & 0x7fffffff,
+      roundNumber: localRoundNumber
     });
     updateBoardRotation();
     showView('game');
@@ -712,7 +727,8 @@
       mode,
       matchLength: selectedSeries ? 3 : 1,
       turnTimer: 0,
-      seed: Date.now() & 0x7fffffff
+      seed: Date.now() & 0x7fffffff,
+      roundNumber: localRoundNumber
     });
     updateBoardRotation();
     showView('game');
@@ -1076,15 +1092,47 @@
     }
 
     $('victoryRematchBtn').classList.toggle('hidden', isSpectator);
+    const seriesBoard = $('victorySeriesBoard');
+    const isSeries = (state.matchLength === 3) || (roomData && roomData.settings && roomData.settings.matchLength === 3);
+    const activeSeriesWins = appMode === 'online'
+      ? (roomData && roomData.seriesWins ? roomData.seriesWins : {})
+      : localSeriesWins;
+
     if (extra.puzzleOutcome === 'won') {
       $('victoryTitle').textContent = 'Puzzle Solved!';
       $('victorySubtitle').textContent = activePuzzle.title;
       const nextIdx = C.PUZZLES.findIndex((p) => p.id === activePuzzle.id) + 1;
       $('victoryRematchBtn').textContent = nextIdx < C.PUZZLES.length ? 'Next Puzzle' : 'Replay Puzzle';
+      if (seriesBoard) seriesBoard.classList.add('hidden');
     } else {
-      $('victoryTitle').textContent = state.winReason === 'points_limit' ? 'Final Scores!' : 'Victory!';
+      if (appMode !== 'online' && isSeries) {
+        for (const ws of state.winnerSeats) {
+          const wp = state.players.find((p) => p.seat === ws);
+          if (wp) localSeriesWins[wp.name] = (localSeriesWins[wp.name] || 0) + 1;
+        }
+      }
+      const winCount = Object.values(activeSeriesWins).reduce((m, v) => Math.max(m, v), 0);
+      const isSeriesChamp = isSeries && winCount >= 2;
+      if (isSeriesChamp) {
+        audio.playSeriesWin();
+        $('victoryTitle').textContent = 'Series Champion!';
+      } else if (isSeries) {
+        $('victoryTitle').textContent = `Round ${state.roundNumber || localRoundNumber} Complete`;
+      } else {
+        $('victoryTitle').textContent = state.winReason === 'points_limit' ? 'Final Scores!' : 'Victory!';
+      }
       $('victorySubtitle').textContent = state.mode === 'teams' ? `${winnerName} Win!` : `${winnerName} Wins!`;
-      $('victoryRematchBtn').textContent = 'Rematch';
+      $('victoryRematchBtn').textContent = (isSeries && !isSeriesChamp) ? 'Next Round' : 'Rematch';
+
+      if (seriesBoard && isSeries && Object.keys(activeSeriesWins).length > 0) {
+        seriesBoard.innerHTML = Object.entries(activeSeriesWins)
+          .sort((a, b) => b[1] - a[1])
+          .map(([n, w]) => `<span class="series-chip">${escapeHtml(n)}: ${w}W</span>`)
+          .join('');
+        seriesBoard.classList.remove('hidden');
+      } else if (seriesBoard) {
+        seriesBoard.classList.add('hidden');
+      }
     }
 
     // ELO delta badge (online ranked human matches only)
@@ -1165,16 +1213,18 @@
     const diceLabel = pendingDice.length > 1 ? pendingDice.join(' & ') : (pendingDice[0] ?? '');
     if (selectedDieIndex >= pendingDice.length) selectedDieIndex = 0;
 
+    const shortLabel = (name) => String(name || '').replace('Grandmaster AI', 'GM AI');
+    const turnName = active ? shortLabel(active.name) : '';
     $('turnDot').style.background = activeMeta.primary;
     let status = '';
     if (gameState.phase === 'finished') {
-      status = gameState.winReason === 'puzzle_failed' ? 'Out of moves — Retry!' : `${R.getWinnerDisplayName(gameState)} wins!`;
+      status = gameState.winReason === 'puzzle_failed' ? 'Out of moves — Retry!' : `${shortLabel(R.getWinnerDisplayName(gameState))} wins!`;
     } else if (isSpectator) {
-      status = `Watching ${active.name}…`;
+      status = `Watching ${turnName}…`;
     } else if (gameState.phase === 'waiting_roll') {
-      status = myTurn ? 'Your turn — Pull back or tap Roll!' : `${active.name} is rolling…`;
+      status = myTurn ? 'Your turn — Pull back or tap Roll!' : `${turnName} is rolling…`;
     } else if (gameState.phase === 'waiting_move') {
-      status = myTurn ? `Rolled ${diceLabel}! Tap a glowing pawn` : `${active.name} rolled ${diceLabel}…`;
+      status = myTurn ? `Rolled ${diceLabel}! Tap a glowing pawn` : `${turnName} rolled ${diceLabel}…`;
     }
     $('turnStatusText').textContent = status;
 
@@ -1239,17 +1289,20 @@
     $('waitingRoomCode').textContent = roomData.code;
     $('waitingSpectators').textContent = `👁 ${roomData.spectatorCount || 0}`;
     const isHost = roomData.hostId === selfPlayerId;
+    const swapHint = $('seatSwapHint');
+    if (swapHint) swapHint.classList.toggle('hidden', !isHost);
 
     const maxSeats = roomData.settings.maxPlayers === 2
       ? [0, 2]
       : (roomData.settings.maxPlayers === 4 ? [0, 1, 2, 3] : [0, 1, 2, 3, 4, 5]);
+    if (swapSelectedSeat !== null && !maxSeats.includes(swapSelectedSeat)) swapSelectedSeat = null;
     const grid = $('seatGrid');
     grid.innerHTML = '';
     for (const seatId of maxSeats) {
       const seatMeta = R.getSeatInfo(seatId);
       const occupant = roomData.players.find((p) => p.seat === seatId);
       const card = document.createElement('div');
-      card.className = 'seat-card';
+      card.className = 'seat-card' + (isHost ? ' swappable' : '') + (swapSelectedSeat === seatId ? ' swap-selected' : '');
       card.style.borderColor = seatMeta.primary;
       if (occupant) {
         const kickBtn = (isHost && occupant.id !== selfPlayerId)
@@ -1260,13 +1313,17 @@
             <span class="avatar-dot" style="background:${avatarBg(occupant.avatar)}">${avatarGlyph(occupant.avatar)}</span>
             <div>
               <div class="seat-name">${escapeHtml(occupant.name)}${occupant.id === roomData.hostId ? ' 👑' : ''}</div>
-              <div class="seat-meta">${seatMeta.shortLabel} · ${occupant.isBot ? `Bot (${occupant.botDifficulty})` : `${occupant.elo} ELO`}</div>
+              <div class="seat-meta">${seatMeta.shortLabel}${roomData.settings.mode === 'teams' ? ` · T${seatMeta.team + 1}` : ''} · ${occupant.isBot ? `Bot (${occupant.botDifficulty})` : `${occupant.elo} ELO`}</div>
             </div>
           </div>
           ${kickBtn}
         `;
         const kb = card.querySelector('[data-kick]');
-        if (kb) kb.addEventListener('click', () => net.send({ type: 'remove_player', playerId: occupant.id }));
+        if (kb) kb.addEventListener('click', (e) => {
+          e.stopPropagation();
+          swapSelectedSeat = null;
+          net.send({ type: 'remove_player', playerId: occupant.id });
+        });
       } else {
         card.innerHTML = `
           <div class="seat-card-left">
@@ -1277,6 +1334,22 @@
             </div>
           </div>
         `;
+      }
+      if (isHost) {
+        card.addEventListener('click', () => {
+          if (swapSelectedSeat === null) {
+            swapSelectedSeat = seatId;
+            audio.playClick();
+            renderWaitingRoom();
+          } else if (swapSelectedSeat === seatId) {
+            swapSelectedSeat = null;
+            renderWaitingRoom();
+          } else {
+            net.send({ type: 'swap_seats', seatA: swapSelectedSeat, seatB: seatId });
+            swapSelectedSeat = null;
+            audio.playClick();
+          }
+        });
       }
       grid.appendChild(card);
     }
@@ -1289,6 +1362,9 @@
       $('roomRulesetSelect').value = roomData.settings.ruleset;
       $('roomStrictSelect').value = roomData.settings.strict ? '1' : '0';
       $('roomTimerSelect').value = String(roomData.settings.turnTimer);
+      if ($('roomDoubleDiceSelect')) $('roomDoubleDiceSelect').value = roomData.settings.doubleDice ? '1' : '0';
+      if ($('roomPodiumSelect')) $('roomPodiumSelect').value = roomData.settings.playForPodium === false ? '0' : '1';
+      if ($('roomSeriesSelect')) $('roomSeriesSelect').value = String(roomData.settings.matchLength === 3 ? 3 : 1);
     }
   }
 
@@ -1623,6 +1699,23 @@
     gameState = msg.room.gameState;
     celebrateMatchEnd(gameState, { eloDeltas: msg.eloDeltas });
   });
+  net.on('rematch_status', (msg) => {
+    roomData = msg.room || roomData;
+    const note = $('victoryRematchNote');
+    if (!note) return;
+    clearInterval(rematchTickTimer);
+    const update = () => {
+      const sec = Math.max(0, Math.ceil(((msg.deadline || Date.now()) - Date.now()) / 1000));
+      note.textContent = `Rematch ready: ${msg.readyCount}/${msg.totalCount} — starting in ${sec}s…`;
+      note.classList.remove('hidden');
+      if (sec <= 0) {
+        clearInterval(rematchTickTimer);
+        rematchTickTimer = null;
+      }
+    };
+    update();
+    rematchTickTimer = setInterval(update, 300);
+  });
   net.on('undo_requested', (msg) => {
     if (msg.requesterId !== selfPlayerId && !isSpectator) {
       $('undoModalText').textContent = `${msg.requesterName} asked to undo the last turn.`;
@@ -1828,8 +1921,8 @@
   $('mmCancelBtn').addEventListener('click', () => { net.send({ type: 'cancel_quick_match' }); closeModal('matchmakingModal'); });
   $('mmAcceptBotBtn').addEventListener('click', () => { net.send({ type: 'quick_match_bot', difficulty: 'club', profile }); });
 
-  $('playBotsBtn').addEventListener('click', startBotsMatch);
-  $('playLocalBtn').addEventListener('click', startPassAndPlay);
+  $('playBotsBtn').addEventListener('click', () => { localSeriesWins = {}; localRoundNumber = 1; startBotsMatch(); });
+  $('playLocalBtn').addEventListener('click', () => { localSeriesWins = {}; localRoundNumber = 1; startPassAndPlay(); });
   $('openPuzzlesBtn').addEventListener('click', () => { renderPuzzlesBrowser(); openModal('puzzlesModal'); audio.playClick(); });
   $('closePuzzlesBtn').addEventListener('click', () => closeModal('puzzlesModal'));
 
@@ -1862,8 +1955,46 @@
     const link = `${location.origin}/?room=${roomData.code}`;
     navigator.clipboard?.writeText(link).then(() => toast('Invite link copied!')).catch(() => toast(`Room code: ${roomData.code}`));
   });
-  ['roomVisSelect', 'roomMaxPlayersSelect', 'roomModeSelect', 'roomRulesetSelect', 'roomStrictSelect', 'roomTimerSelect'].forEach((id) => {
-    $(id).addEventListener('change', () => {
+  // Optional lightweight account claim / sign-in
+  async function submitAccount(kind) {
+    const handle = ($('accountHandleInput')?.value || '').trim();
+    const passcode = ($('accountPassInput')?.value || '').trim();
+    const statusEl = $('accountStatusLine');
+    if (!handle || !passcode) {
+      if (statusEl) statusEl.textContent = 'Enter both @handle and passcode (4+ chars).';
+      return;
+    }
+    try {
+      const res = await fetch(`/api/account/${kind}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ handle, passcode, profile })
+      });
+      const data = await res.json();
+      if (!data.ok) {
+        if (statusEl) statusEl.textContent = data.error || 'Could not sync account.';
+        return;
+      }
+      profile.id = data.profile.id;
+      profile.handle = data.handle;
+      profile.name = data.profile.name || profile.name;
+      profile.avatar = data.profile.avatar || profile.avatar;
+      profile.skin = data.profile.skin || profile.skin;
+      profile.elo = data.profile.elo || profile.elo;
+      saveJSON(LS_PROFILE, profile);
+      syncProfileUI();
+      renderProfileModal();
+      net.send({ type: 'set_profile', profile });
+      toast(kind === 'register' ? `Claimed @${data.handle}!` : `Signed in as @${data.handle}!`);
+    } catch {
+      if (statusEl) statusEl.textContent = 'Offline — connect to sync account.';
+    }
+  }
+  $('accountRegisterBtn')?.addEventListener('click', () => submitAccount('register'));
+  $('accountLoginBtn')?.addEventListener('click', () => submitAccount('login'));
+
+  ['roomVisSelect', 'roomMaxPlayersSelect', 'roomModeSelect', 'roomRulesetSelect', 'roomStrictSelect', 'roomTimerSelect', 'roomDoubleDiceSelect', 'roomPodiumSelect', 'roomSeriesSelect'].forEach((id) => {
+    $(id)?.addEventListener('change', () => {
       net.send({
         type: 'update_settings',
         settings: {
@@ -1872,7 +2003,10 @@
           mode: $('roomModeSelect').value,
           ruleset: $('roomRulesetSelect').value,
           strict: $('roomStrictSelect').value === '1',
-          turnTimer: Number($('roomTimerSelect').value)
+          turnTimer: Number($('roomTimerSelect').value),
+          doubleDice: $('roomDoubleDiceSelect') ? $('roomDoubleDiceSelect').value === '1' : false,
+          playForPodium: $('roomPodiumSelect') ? $('roomPodiumSelect').value === '1' : true,
+          matchLength: $('roomSeriesSelect') ? Number($('roomSeriesSelect').value) : 1
         }
       });
     });
@@ -1947,16 +2081,26 @@
   $('undoDeclineBtn').addEventListener('click', () => { net.send({ type: 'respond_undo', accept: false }); closeModal('undoModal'); });
 
   $('victoryRematchBtn').addEventListener('click', () => {
-    closeModal('victoryModal');
     if (appMode === 'online') {
       net.send({ type: 'rematch' });
-    } else if (appMode === 'puzzle' && activePuzzle) {
+      $('victoryRematchBtn').disabled = true;
+      setTimeout(() => { $('victoryRematchBtn').disabled = false; }, 1200);
+      return;
+    }
+    closeModal('victoryModal');
+    if (appMode === 'puzzle' && activePuzzle) {
       const idx = C.PUZZLES.findIndex((p) => p.id === activePuzzle.id);
       const next = C.PUZZLES[(idx + 1) % C.PUZZLES.length];
       startPuzzle(next);
     } else if (appMode === 'bots') {
+      const maxW = Object.values(localSeriesWins).reduce((m, v) => Math.max(m, v), 0);
+      if (maxW >= 2 || !selectedSeries) { localSeriesWins = {}; localRoundNumber = 1; }
+      else localRoundNumber += 1;
       startBotsMatch();
     } else if (appMode === 'local') {
+      const maxW = Object.values(localSeriesWins).reduce((m, v) => Math.max(m, v), 0);
+      if (maxW >= 2 || !selectedSeries) { localSeriesWins = {}; localRoundNumber = 1; }
+      else localRoundNumber += 1;
       startPassAndPlay();
     }
   });
