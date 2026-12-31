@@ -454,6 +454,9 @@
         ? `Signed in as @${profile.handle} — ELO syncs across devices.`
         : 'Playing as guest — claim a handle to sync ELO across devices.';
     }
+    $('accountSignOutBtn')?.classList.toggle('hidden', !profile.handle);
+    $('accountRegisterBtn')?.classList.toggle('hidden', Boolean(profile.handle));
+    $('accountLoginBtn')?.classList.toggle('hidden', Boolean(profile.handle));
 
     // Stats tab
     const totalGames = localStats.games || 0;
@@ -617,6 +620,8 @@
     renderer.hoverToken = null;
     renderer.updateRemoteAim(null);
     $('chatDrawer')?.classList.add('hidden');
+    if ($('chatMessages') && appMode !== 'online') $('chatMessages').innerHTML = '';
+    setEventFeed('Ready to roll!');
     if ($('victoryRematchBtn')) $('victoryRematchBtn').disabled = false;
     closeModal('victoryModal');
     closeModal('undoModal');
@@ -823,15 +828,22 @@
     const rolledDice = gameState.doubleDice ? [dieValue, Math.floor(Math.random() * 6) + 1] : [dieValue];
 
     const animSeed = Math.floor(Math.random() * 0x7fffffff);
-    const sim = P.simulateDieThrow({ seed: animSeed, targetFace: dieValue, aimX: aim.aimX, aimY: aim.aimY, power: aim.power });
     const res = R.applyRoll(gameState, rolledDice);
     if (!res.ok) return;
 
-    setEventFeed(`${active.name} rolled ${rolledDice.join(' & ')}!`);
-    lastTurnSnapshot = { preState, dieSim: sim, action: null };
+    const finalDice = Array.isArray(gameState.pendingDice) && gameState.pendingDice.length > 0
+      ? gameState.pendingDice.slice()
+      : (Array.isArray(gameState.lastDice) && gameState.lastDice.length > 0 ? gameState.lastDice.slice() : rolledDice);
+    const sim = P.simulateDieThrow({ seed: animSeed, targetFace: finalDice[0], aimX: aim.aimX, aimY: aim.aimY, power: aim.power });
+    const secondSim = finalDice.length > 1
+      ? P.simulateDieThrow({ seed: (animSeed ^ 0x5bd1e995) >>> 0, targetFace: finalDice[1], aimX: -aim.aimX * 0.6, aimY: aim.aimY, power: aim.power })
+      : null;
+
+    setEventFeed(`${active.name} is rolling…`);
+    lastTurnSnapshot = { preState, dieSim: sim, secondSim, action: null, rolledLabel: finalDice.join(' & ') };
     pendingAnimLock = true;
     audio.playDiceThrow(aim.power);
-    renderer.startDieRoll(sim, { speed: 1, isReplay: false });
+    renderer.startDieRoll(sim, { speed: 1, isReplay: false, secondSim });
 
     // Resolve post-roll when animation finishes via onDieFinish hook
     renderer._pendingRollResult = res;
@@ -873,15 +885,20 @@
     renderer._pendingRollResult = null;
     if (!res) { updateGameHUD(); return; }
 
+    const active = R.getActivePlayer(gameState);
     if (res.foul) {
       audio.playFoul();
       vibrate([40, 40, 70]);
       toast('Triple 6 Foul! Turn forfeited.', 2400);
+      setEventFeed('Triple 6 Foul — turn forfeited!');
     } else if (res.autoPass) {
       const rolledLabel = Array.isArray(gameState.lastDice) && gameState.lastDice.length > 1
         ? gameState.lastDice.join(' & ')
         : gameState.lastDie;
       toast(`Rolled ${rolledLabel} — no legal moves.`, 1800);
+      setEventFeed(`Rolled ${rolledLabel} — no legal moves.`);
+    } else if (active && lastTurnSnapshot?.rolledLabel) {
+      setEventFeed(`${active.name} rolled ${lastTurnSnapshot.rolledLabel}!`);
     }
 
     // Auto-select if only 1 distinct legal move (and only 1 die pending or 1 die legal)
@@ -1031,7 +1048,7 @@
     audio.playClick();
     replayActive = true;
     replayState = R.cloneState(lastTurnSnapshot.preState);
-    renderer.startDieRoll(lastTurnSnapshot.dieSim, { speed: C.PHYSICS.REPLAY_SPEED, isReplay: true });
+    renderer.startDieRoll(lastTurnSnapshot.dieSim, { speed: C.PHYSICS.REPLAY_SPEED, isReplay: true, secondSim: lastTurnSnapshot.secondSim || null });
     toast('Playing 0.6× slow-mo replay…', 1400);
   }
 
@@ -1049,12 +1066,17 @@
     clearBotTimer();
     cancelReplay();
     pendingAnimLock = false;
+    selectedDieIndex = 0;
     gameState = localUndoStack.pop();
     renderer.dieAnim = null;
     renderer.tokenAnims = [];
     renderer.hoverToken = null;
+    renderer._pendingRollResult = null;
+    renderer._pendingMoveResult = null;
+    renderer.updateRemoteAim(null);
     updateBoardRotation();
     updateGameHUD();
+    setEventFeed('Turn undone — ready to roll!');
     toast('Undid last turn.');
   }
 
@@ -1073,7 +1095,23 @@
       ? true
       : state.winnerSeats.includes(selfSeat);
 
-    audio.playVictory();
+    const seriesBoard = $('victorySeriesBoard');
+    const isSeries = (state.matchLength === 3) || (roomData && roomData.settings && roomData.settings.matchLength === 3);
+    const activeSeriesWins = appMode === 'online'
+      ? (roomData && roomData.seriesWins ? roomData.seriesWins : {})
+      : localSeriesWins;
+
+    if (appMode !== 'online' && isSeries && extra.puzzleOutcome !== 'won') {
+      for (const ws of state.winnerSeats) {
+        const wp = state.players.find((p) => p.seat === ws);
+        if (wp) localSeriesWins[wp.name] = (localSeriesWins[wp.name] || 0) + 1;
+      }
+    }
+    const maxSeriesWins = Object.values(activeSeriesWins).reduce((m, v) => Math.max(m, v), 0);
+    const isSeriesChamp = extra.puzzleOutcome !== 'won' && isSeries && maxSeriesWins >= 2;
+
+    if (isSeriesChamp) audio.playSeriesWin();
+    else audio.playVictory();
     vibrate([60, 40, 100]);
     renderer.spawnConfetti(105);
 
@@ -1092,12 +1130,6 @@
     }
 
     $('victoryRematchBtn').classList.toggle('hidden', isSpectator);
-    const seriesBoard = $('victorySeriesBoard');
-    const isSeries = (state.matchLength === 3) || (roomData && roomData.settings && roomData.settings.matchLength === 3);
-    const activeSeriesWins = appMode === 'online'
-      ? (roomData && roomData.seriesWins ? roomData.seriesWins : {})
-      : localSeriesWins;
-
     if (extra.puzzleOutcome === 'won') {
       $('victoryTitle').textContent = 'Puzzle Solved!';
       $('victorySubtitle').textContent = activePuzzle.title;
@@ -1105,16 +1137,7 @@
       $('victoryRematchBtn').textContent = nextIdx < C.PUZZLES.length ? 'Next Puzzle' : 'Replay Puzzle';
       if (seriesBoard) seriesBoard.classList.add('hidden');
     } else {
-      if (appMode !== 'online' && isSeries) {
-        for (const ws of state.winnerSeats) {
-          const wp = state.players.find((p) => p.seat === ws);
-          if (wp) localSeriesWins[wp.name] = (localSeriesWins[wp.name] || 0) + 1;
-        }
-      }
-      const winCount = Object.values(activeSeriesWins).reduce((m, v) => Math.max(m, v), 0);
-      const isSeriesChamp = isSeries && winCount >= 2;
       if (isSeriesChamp) {
-        audio.playSeriesWin();
         $('victoryTitle').textContent = 'Series Champion!';
       } else if (isSeries) {
         $('victoryTitle').textContent = `Round ${state.roundNumber || localRoundNumber} Complete`;
@@ -1213,24 +1236,29 @@
     const diceLabel = pendingDice.length > 1 ? pendingDice.join(' & ') : (pendingDice[0] ?? '');
     if (selectedDieIndex >= pendingDice.length) selectedDieIndex = 0;
 
+    const isRollingNow = Boolean(renderer.dieAnim && !replayActive);
     const shortLabel = (name) => String(name || '').replace('Grandmaster AI', 'GM AI');
     const turnName = active ? shortLabel(active.name) : '';
     $('turnDot').style.background = activeMeta.primary;
     let status = '';
-    if (gameState.phase === 'finished') {
+    if (gameState.phase === 'finished' && !isRollingNow) {
       status = gameState.winReason === 'puzzle_failed' ? 'Out of moves — Retry!' : `${shortLabel(R.getWinnerDisplayName(gameState))} wins!`;
+    } else if (isRollingNow) {
+      status = `${turnName} rolling…`;
     } else if (isSpectator) {
       status = `Watching ${turnName}…`;
     } else if (gameState.phase === 'waiting_roll') {
-      status = myTurn ? 'Your turn — Pull back or tap Roll!' : `${turnName} is rolling…`;
+      status = myTurn ? 'Your turn — Pull or tap Roll!' : `${turnName} is rolling…`;
     } else if (gameState.phase === 'waiting_move') {
-      status = myTurn ? `Rolled ${diceLabel}! Tap a glowing pawn` : `${turnName} rolled ${diceLabel}…`;
+      status = myTurn ? `Rolled ${diceLabel} — Pick pawn` : `${turnName} rolled ${diceLabel}…`;
     }
     $('turnStatusText').textContent = status;
 
     const rrEl = $('recentRollsStrip');
     if (rrEl) {
-      if (myTurn && gameState.phase === 'waiting_move' && pendingDice.length > 1) {
+      if (isRollingNow) {
+        rrEl.innerHTML = '';
+      } else if (myTurn && gameState.phase === 'waiting_move' && pendingDice.length > 1) {
         rrEl.innerHTML = pendingDice.map((d, idx) => {
           const hasMove = R.getLegalMoves(gameState, d).length > 0;
           return `<button type="button" class="die-pick-btn ${idx === selectedDieIndex ? 'active' : ''}" data-die-idx="${idx}" ${hasMove ? '' : 'disabled'} title="Use die ${d}">${d}</button>`;
@@ -1261,9 +1289,11 @@
     // Roll button state
     const canRoll = myTurn && gameState.phase === 'waiting_roll' && !pendingAnimLock;
     $('rollBtn').disabled = !canRoll;
-    $('rollBtnLabel').textContent = gameState.phase === 'waiting_move'
-      ? `Rolled: ${pendingDice.join(', ')}`
-      : (canRoll ? (gameState.doubleDice ? 'Roll Dice' : 'Roll Die') : 'Wait…');
+    $('rollBtnLabel').textContent = isRollingNow
+      ? 'Rolling…'
+      : (gameState.phase === 'waiting_move'
+        ? `Rolled: ${pendingDice.join(', ')}`
+        : (canRoll ? (gameState.doubleDice ? 'Roll Dice' : 'Roll Die') : 'Wait…'));
 
     // Online indicators
     $('pingPill').classList.toggle('hidden', appMode !== 'online' || !net.pingMs);
@@ -1313,7 +1343,7 @@
             <span class="avatar-dot" style="background:${avatarBg(occupant.avatar)}">${avatarGlyph(occupant.avatar)}</span>
             <div>
               <div class="seat-name">${escapeHtml(occupant.name)}${occupant.id === roomData.hostId ? ' 👑' : ''}</div>
-              <div class="seat-meta">${seatMeta.shortLabel}${roomData.settings.mode === 'teams' ? ` · T${seatMeta.team + 1}` : ''} · ${occupant.isBot ? `Bot (${occupant.botDifficulty})` : `${occupant.elo} ELO`}</div>
+              <div class="seat-meta">${seatMeta.shortLabel}${roomData.settings.mode === 'teams' ? ` · Team ${seatMeta.team + 1}` : ''} · ${occupant.isBot ? `Bot (${occupant.botDifficulty})` : `${occupant.elo} ELO`}</div>
             </div>
           </div>
           ${kickBtn}
@@ -1380,7 +1410,10 @@
           <div class="room-row-title">
             <strong>${escapeHtml(r.hostName)}'s Table</strong>
             <span class="corner-badge badge-gold">${r.ruleset === 'fast' ? 'Fast' : 'Classic'}${r.strict ? ' · Strict' : ''}</span>
-            <span class="corner-badge badge-slate">${r.playerCount}/${r.maxPlayers}</span>
+            ${r.doubleDice ? '<span class="corner-badge badge-amber">2× Dice</span>' : ''}
+            ${r.mode === 'teams' ? '<span class="corner-badge badge-emerald">Teams</span>' : ''}
+            ${r.matchLength === 3 ? '<span class="corner-badge badge-gold">Bo3</span>' : ''}
+            <span class="corner-badge badge-slate">${r.playerCount}/${r.maxPlayers}${r.maxPlayers >= 5 ? ' Hex' : ''}</span>
           </div>
           <div class="room-row-meta">Code: ${r.code} · ${r.status === 'playing' ? 'In Progress' : 'Waiting'} · 👁 ${r.spectatorCount}</div>
         </div>
@@ -1609,11 +1642,25 @@
   net.on('rooms_list', (msg) => renderRoomsList(msg.rooms || []));
   net.on('error', (msg) => toast(msg.message || 'Server error.'));
   net.on('kicked', (msg) => {
+    clearOnlineTimers();
+    swapSelectedSeat = null;
     toast(msg.message || 'Removed from room.');
     roomData = null;
+    isSpectator = false;
     appMode = 'lobby';
     net.clearSessionRoom();
     showView('lobby');
+  });
+  net.on('reconnect_failed', (msg) => {
+    clearOnlineTimers();
+    swapSelectedSeat = null;
+    toast(msg.message || 'Reconnect window expired.', 3200);
+    if (appMode === 'online' || appMode === 'waiting') {
+      roomData = null;
+      isSpectator = false;
+      appMode = 'lobby';
+      showView('lobby');
+    }
   });
   net.on('status', ({ offline }) => {
     $('offlinePill').classList.toggle('hidden', !offline);
@@ -1657,25 +1704,44 @@
   net.on('turn_rolled', (msg) => {
     cancelReplay();
     const preState = gameState ? R.cloneState(gameState) : R.cloneState(msg.room.gameState);
+    const onlineDice = Array.isArray(msg.room?.gameState?.pendingDice) && msg.room.gameState.pendingDice.length > 0
+      ? msg.room.gameState.pendingDice
+      : (Array.isArray(msg.room?.gameState?.lastDice) && msg.room.gameState.lastDice.length > 0
+        ? msg.room.gameState.lastDice
+        : (Array.isArray(msg.dice) ? msg.dice : [msg.dieValue]));
     const sim = P.simulateDieThrow({
       seed: msg.animSeed,
-      targetFace: msg.dieValue,
+      targetFace: onlineDice[0],
       aimX: msg.aim.aimX,
       aimY: msg.aim.aimY,
       power: msg.aim.power
     });
-    lastTurnSnapshot = { preState, dieSim: sim, action: null };
+    const secondSim = onlineDice.length > 1
+      ? P.simulateDieThrow({
+        seed: (msg.animSeed ^ 0x5bd1e995) >>> 0,
+        targetFace: onlineDice[1],
+        aimX: -msg.aim.aimX * 0.6,
+        aimY: msg.aim.aimY,
+        power: msg.aim.power
+      })
+      : null;
+    lastTurnSnapshot = { preState, dieSim: sim, secondSim, action: null, rolledLabel: onlineDice.join(' & ') };
     audio.playDiceThrow(msg.aim.power);
-    renderer.startDieRoll(sim, { speed: 1, isReplay: false });
+    renderer.startDieRoll(sim, { speed: 1, isReplay: false, secondSim });
     roomData = msg.room;
     gameState = msg.room.gameState;
     selectedDieIndex = 0;
     if (msg.foul) {
       audio.playFoul();
       toast('Triple 6 Foul!');
+      setEventFeed('Triple 6 Foul — turn forfeited!');
     } else if (msg.autoPass) {
       const rolledLabel = Array.isArray(msg.dice) && msg.dice.length > 1 ? msg.dice.join(' & ') : msg.dieValue;
       toast(`Rolled ${rolledLabel} — no legal moves.`, 1800);
+      setEventFeed(`Rolled ${rolledLabel} — no legal moves.`);
+    } else {
+      const roller = gameState.players.find((p) => p.seat === msg.seat);
+      setEventFeed(`${roller ? roller.name : 'Player'} rolled ${onlineDice.join(' & ')}!`);
     }
     updateGameHUD();
     updateTurnTimer(msg.room.turnDeadline);
@@ -1687,9 +1753,21 @@
     gameState = msg.room.gameState;
     selectedDieIndex = 0;
     renderer.startTokenMove(msg.action, { speed: 1, isReplay: false });
-    if (msg.action.captured?.length) { audio.playCapture(); vibrate([50, 30, 80]); }
-    else if (msg.action.finishesHome) { audio.playHome(); vibrate([30, 25, 60]); }
-    else if (msg.action.isSafe && msg.action.to <= R.getBoardSpec(gameState).homeEntryRel && !msg.action.exitsBase) audio.playSafe();
+    const mover = gameState.players.find((p) => p.seat === msg.seat);
+    if (msg.action.captured?.length) {
+      audio.playCapture();
+      vibrate([50, 30, 80]);
+      setEventFeed(`${mover ? mover.name : 'Player'} captured a rival! (+${msg.action.pointsDelta})`);
+    } else if (msg.action.finishesHome) {
+      audio.playHome();
+      vibrate([30, 25, 60]);
+      setEventFeed(`${mover ? mover.name : 'Player'} brought a pawn Home! 👑`);
+    } else if (msg.action.isSafe && msg.action.to <= R.getBoardSpec(gameState).homeEntryRel && !msg.action.exitsBase) {
+      audio.playSafe();
+      setEventFeed(`${mover ? mover.name : 'Player'} reached a Safe Star!`);
+    } else if (mover) {
+      setEventFeed(`${mover.name} moved ${msg.action.dieValue}.`);
+    }
     if (msg.seat === selfSeat) completeOnboardingIfReady();
     updateGameHUD();
     updateTurnTimer(msg.room.turnDeadline);
@@ -1702,6 +1780,11 @@
   net.on('rematch_status', (msg) => {
     roomData = msg.room || roomData;
     const note = $('victoryRematchNote');
+    const rBtn = $('victoryRematchBtn');
+    if (rBtn && Array.isArray(msg.readyIds) && msg.readyIds.includes(selfPlayerId)) {
+      rBtn.disabled = true;
+      rBtn.textContent = 'Waiting…';
+    }
     if (!note) return;
     clearInterval(rematchTickTimer);
     const update = () => {
@@ -1727,6 +1810,7 @@
   net.on('undo_applied', (msg) => {
     closeModal('undoModal');
     handleServerRoomUpdate(msg.room);
+    setEventFeed('Turn undone — ready to roll!');
     toast('Undo applied!');
   });
   net.on('undo_declined', (msg) => {
@@ -1955,10 +2039,12 @@
     const link = `${location.origin}/?room=${roomData.code}`;
     navigator.clipboard?.writeText(link).then(() => toast('Invite link copied!')).catch(() => toast(`Room code: ${roomData.code}`));
   });
-  // Optional lightweight account claim / sign-in
+  // Optional lightweight account claim / sign-in / sign-out
   async function submitAccount(kind) {
     const handle = ($('accountHandleInput')?.value || '').trim();
     const passcode = ($('accountPassInput')?.value || '').trim();
+    const editedName = ($('profileNameInput')?.value || '').trim().slice(0, 20);
+    if (editedName && kind === 'register') profile.name = editedName;
     const statusEl = $('accountStatusLine');
     if (!handle || !passcode) {
       if (statusEl) statusEl.textContent = 'Enter both @handle and passcode (4+ chars).';
@@ -1981,6 +2067,8 @@
       profile.avatar = data.profile.avatar || profile.avatar;
       profile.skin = data.profile.skin || profile.skin;
       profile.elo = data.profile.elo || profile.elo;
+      if ($('accountPassInput')) $('accountPassInput').value = '';
+      if ($('accountHandleInput')) $('accountHandleInput').value = '';
       saveJSON(LS_PROFILE, profile);
       syncProfileUI();
       renderProfileModal();
@@ -1992,6 +2080,16 @@
   }
   $('accountRegisterBtn')?.addEventListener('click', () => submitAccount('register'));
   $('accountLoginBtn')?.addEventListener('click', () => submitAccount('login'));
+  $('accountSignOutBtn')?.addEventListener('click', () => {
+    delete profile.handle;
+    profile.id = makeProfileId();
+    profile.elo = 1200;
+    saveJSON(LS_PROFILE, profile);
+    syncProfileUI();
+    renderProfileModal();
+    net.send({ type: 'set_profile', profile });
+    toast('Signed out — playing as guest.');
+  });
 
   ['roomVisSelect', 'roomMaxPlayersSelect', 'roomModeSelect', 'roomRulesetSelect', 'roomStrictSelect', 'roomTimerSelect', 'roomDoubleDiceSelect', 'roomPodiumSelect', 'roomSeriesSelect'].forEach((id) => {
     $(id)?.addEventListener('change', () => {
@@ -2084,7 +2182,6 @@
     if (appMode === 'online') {
       net.send({ type: 'rematch' });
       $('victoryRematchBtn').disabled = true;
-      setTimeout(() => { $('victoryRematchBtn').disabled = false; }, 1200);
       return;
     }
     closeModal('victoryModal');

@@ -191,9 +191,10 @@
       return Math.hypot(cssX - mid, cssY - mid) < this.cell * 1.45;
     }
 
-    startDieRoll(sim, { speed = 1, isReplay = false } = {}) {
+    startDieRoll(sim, { speed = 1, isReplay = false, secondSim = null } = {}) {
       this.dieAnim = {
         sim,
+        secondSim: secondSim || null,
         elapsed: 0,
         speed,
         isReplay,
@@ -918,23 +919,28 @@
       const pending = state && Array.isArray(state.pendingDice) && state.pendingDice.length > 0
         ? state.pendingDice
         : (state && state.lastDice && state.lastDice.length === 2 ? state.lastDice : null);
-      const isDouble = Boolean(state && state.doubleDice && pending && pending.length >= 2 && !this.dieAnim);
+      const isDouble = Boolean(state && state.doubleDice && (
+        (this.dieAnim && this.dieAnim.secondSim) ||
+        (!this.dieAnim && pending && pending.length >= 2)
+      ));
 
       if (isDouble) {
         const off = this.cell * 0.43;
         const size = this.cell * 0.72;
         const selIdx = this._selectedDieIndex === 1 ? 1 : 0;
-        const showSel = isLocalTurn && state.phase === 'waiting_move';
-        this._drawSingleDie(ctx, pending[0], -off, 0, size, canRoll, isLocalTurn, timeSec, true, showSel && selIdx === 0);
-        this._drawSingleDie(ctx, pending[1], off, 0, size, canRoll, isLocalTurn, timeSec, false, showSel && selIdx === 1);
+        const showSel = !this.dieAnim && isLocalTurn && state.phase === 'waiting_move';
+        const d0 = this.dieAnim ? this.dieAnim.sim.targetFace : pending[0];
+        const d1 = this.dieAnim ? this.dieAnim.secondSim.targetFace : pending[1];
+        this._drawSingleDie(ctx, d0, -off, 0, size, canRoll, isLocalTurn, timeSec, true, showSel && selIdx === 0, this.dieAnim ? this.dieAnim.sim : null);
+        this._drawSingleDie(ctx, d1, off, 0, size, canRoll, isLocalTurn, timeSec, false, showSel && selIdx === 1, this.dieAnim ? this.dieAnim.secondSim : null);
         return;
       }
 
       const face = (state && (state.currentDie || state.lastDie)) || 6;
-      this._drawSingleDie(ctx, face, 0, 0, this.cell * 1.18, canRoll, isLocalTurn, timeSec, true, false);
+      this._drawSingleDie(ctx, face, 0, 0, this.cell * 1.18, canRoll, isLocalTurn, timeSec, true, false, this.dieAnim ? this.dieAnim.sim : null);
     }
 
-    _drawSingleDie(ctx, faceInput, ox, oy, baseSize, canRoll, isLocalTurn, timeSec, animateActive, isSelectedDie = false) {
+    _drawSingleDie(ctx, faceInput, ox, oy, baseSize, canRoll, isLocalTurn, timeSec, animateActive, isSelectedDie = false, simOverride = null) {
       const midX = this.cssSize / 2 + ox;
       const midY = this.cssSize / 2 + oy;
       const dSkin = C.DICE_SKINS[this.diceSkinId] || C.DICE_SKINS.ivory;
@@ -946,12 +952,12 @@
       let scaleY = 1;
       let face = faceInput || 6;
 
-      if (animateActive && this.dieAnim) {
-        const frames = this.dieAnim.sim.frames;
-        const prog = Math.min(1, this.dieAnim.elapsed / this.dieAnim.sim.duration);
+      if (simOverride && this.dieAnim) {
+        const frames = simOverride.frames;
+        const prog = Math.min(1, this.dieAnim.elapsed / simOverride.duration);
         const idx = Math.min(frames.length - 1, Math.floor(prog * (frames.length - 1)));
         const fr = frames[idx];
-        const trayRadius = this.cell * 1.5;
+        const trayRadius = this.dieAnim.secondSim ? this.cell * 0.92 : this.cell * 1.5;
         dx = fr.x * trayRadius;
         dy = fr.y * trayRadius;
         z = fr.z * this.cell * 1.1;
@@ -962,7 +968,7 @@
 
         // True 3D perspective-projected cube tumble while in the air!
         if (!this.reducedMotion && prog < 0.84) {
-          this._draw3DTumblingDie(ctx, midX + dx, midY + dy, z, baseSize * fr.scale, fr.rx, fr.ry, fr.rz, this.dieAnim.sim.targetFace, dSkin);
+          this._draw3DTumblingDie(ctx, midX + dx, midY + dy, z, baseSize * fr.scale, fr.rx, fr.ry, fr.rz, simOverride.targetFace, dSkin);
           return;
         }
       }

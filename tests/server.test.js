@@ -335,6 +335,11 @@ test('accounts register/login, room persistence across restart, and partial sett
     assert.equal(good.status, 200);
     assert.equal(good.json.profile.name, 'Royal Ace');
 
+    // Attempt to hijack royal_ace's profileId by registering a second handle with it -> must mint fresh profileId!
+    const hijack = await httpPost(port1, '/api/account/register', { handle: 'impostor', passcode: '5678', profile: { id: reg.json.profile.id, name: 'Impostor' } });
+    assert.equal(hijack.status, 200);
+    assert.notEqual(hijack.json.profile.id, reg.json.profile.id, 'Must never attach a new handle to another account profileId!');
+
     // Create Best-of-3 public room & update unrelated setting (verify matchLength preserved!)
     const ws1 = await createTestWSClient(port1);
     await ws1.waitFor('welcome');
@@ -367,9 +372,52 @@ test('accounts register/login, room persistence across restart, and partial sett
 
     const roomsAfterRestart = await httpGet(port2, '/api/rooms');
     const list = JSON.parse(roomsAfterRestart.body.toString()).rooms;
-    assert.ok(list.some((r) => r.code === roomCode), 'Public room must survive server restart!');
+    const restored = list.find((r) => r.code === roomCode);
+    assert.ok(restored, 'Public room must survive server restart!');
+    assert.equal(restored.doubleDice, true);
+    assert.equal(restored.matchLength, 3);
   } finally {
     app2.closeAll();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('online room prevents duplicate join and hands voluntary leaver seat to AI mid-match', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ludo-leave-'));
+  const app = createAppServer({ statsFilePath: path.join(tmpDir, 'stats.json') });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const port = app.server.address().port;
+  const p1 = await createTestWSClient(port);
+  const p2 = await createTestWSClient(port);
+  try {
+    await p1.waitFor('welcome');
+    await p2.waitFor('welcome');
+
+    p1.sendJSON({ type: 'create_room', settings: { visibility: 'public', maxPlayers: 2, doubleDice: true }, profile: { name: 'Alpha' } });
+    const cr = await p1.waitFor('room_joined');
+    const code = cr.room.code;
+
+    // Duplicate join by same player must NOT create a second seat or spectator
+    p1.sendJSON({ type: 'join_room', code, profile: { name: 'Alpha' } });
+    const dup = await p1.waitFor('room_joined');
+    assert.equal(dup.isSpectator, false);
+    assert.equal(dup.room.players.length, 1);
+
+    p2.sendJSON({ type: 'join_room', code, profile: { name: 'Beta' } });
+    await p2.waitFor('room_joined');
+
+    p1.sendJSON({ type: 'start_game' });
+    await p1.waitFor('game_started');
+    await p2.waitFor('game_started');
+
+    // Alpha leaves voluntarily mid-match -> Alpha's seat becomes AI so Beta isn't stuck!
+    p1.sendJSON({ type: 'leave_room' });
+    const upd = await p2.waitFor((m) => m.type === 'room_update' && m.room.players.some((p) => p.name === 'Alpha (AI)' && p.isBot));
+    assert.ok(upd.room.players.some((p) => p.name === 'Alpha (AI)' && p.isBot));
+  } finally {
+    p1.close();
+    p2.close();
+    app.closeAll();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

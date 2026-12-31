@@ -363,6 +363,8 @@ class GameServer {
         status: room.status,
         ruleset: room.settings.ruleset,
         strict: room.settings.strict,
+        doubleDice: Boolean(room.settings.doubleDice),
+        matchLength: room.settings.matchLength || 1,
         mode: room.settings.mode,
         maxPlayers: room.settings.maxPlayers,
         turnTimer: room.settings.turnTimer,
@@ -383,6 +385,23 @@ class GameServer {
         break;
       case 'set_profile':
         this._applyProfile(session, msg.profile || msg);
+        if (session.profileId) {
+          this.stats.updatePlayerProfile(session.profileId, session.profile);
+        }
+        if (session.roomCode) {
+          const room = this.rooms.get(session.roomCode);
+          if (room && room.status === 'waiting') {
+            const rp = room.players.find((p) => p.id === session.id);
+            if (rp) {
+              rp.name = session.profile.name;
+              rp.avatar = session.profile.avatar;
+              rp.skin = session.profile.skin;
+              this._broadcastRoom(room, { type: 'room_update', room: this._serializeRoom(room) });
+              this._broadcastPublicRooms();
+              this._saveRooms();
+            }
+          }
+        }
         this._send(session, { type: 'profile_ack', profile: session.profile });
         break;
       case 'list_rooms':
@@ -538,6 +557,18 @@ class GameServer {
       return;
     }
 
+    if (session.roomCode === code) {
+      const existingPlayer = room.players.find((p) => p.id === session.id);
+      this._send(session, {
+        type: 'room_joined',
+        room: this._serializeRoom(room),
+        selfPlayerId: session.id,
+        reconnectToken: existingPlayer ? existingPlayer.reconnectToken : null,
+        isSpectator: Boolean(session.isSpectator)
+      });
+      return;
+    }
+
     if (session.roomCode && session.roomCode !== code) this._leaveRoom(session);
     this._dequeueQuickMatch(session);
 
@@ -578,6 +609,7 @@ class GameServer {
     });
     this._broadcastRoom(room, { type: 'room_update', room: this._serializeRoom(room) });
     this._broadcastPublicRooms();
+    this._saveRooms();
   }
 
   _enqueueQuickMatch(session) {
@@ -1026,6 +1058,7 @@ class GameServer {
     this._clearRoomTimers(room);
     room.status = 'finished';
     room.undoPending = null;
+    room.reconnectNotice = null;
 
     const state = room.gameState;
     const matchPlayers = room.players.map((rp) => {
@@ -1272,14 +1305,40 @@ class GameServer {
 
     room.sockets.delete(session);
     room.spectators.delete(session.id);
+    if (room.rematchReady) room.rematchReady.delete(session.id);
+    if (room.undoPending && room.undoPending.requesterId === session.id) {
+      room.undoPending = null;
+    }
 
+    let handedToBot = false;
     const pIdx = room.players.findIndex((p) => p.id === session.id);
     if (pIdx >= 0) {
       if (room.status === 'waiting') {
         room.players.splice(pIdx, 1);
         this._transferHostIfNeeded(room, session.id);
+      } else if (room.status === 'playing') {
+        // Voluntary leave during an active match: hand seat over to Club AI so remaining humans can finish cleanly!
+        const leaving = room.players[pIdx];
+        if (leaving.reconnectToken) this.reconnectMap.delete(leaving.reconnectToken);
+        if (room.reconnectNotice && room.reconnectNotice.playerId === leaving.id) {
+          room.reconnectNotice = null;
+        }
+        leaving.isBot = true;
+        leaving.botDifficulty = 'club';
+        leaving.connected = true;
+        if (!leaving.name.endsWith(' (AI)')) leaving.name = `${leaving.name} (AI)`;
+        if (room.gameState) {
+          const gp = room.gameState.players.find((p) => p.seat === leaving.seat);
+          if (gp) {
+            gp.isBot = true;
+            gp.botDifficulty = 'club';
+            gp.name = leaving.name;
+          }
+        }
+        handedToBot = true;
+        this._transferHostIfNeeded(room, session.id);
       } else {
-        // Active or finished: mark disconnected & transfer host
+        // Finished: mark disconnected & transfer host
         room.players[pIdx].connected = false;
         this._transferHostIfNeeded(room, session.id);
       }
@@ -1290,7 +1349,20 @@ class GameServer {
       this._clearRoomTimers(room);
       this.rooms.delete(code);
     } else {
+      if (room.status === 'finished' && room.rematchReady && room.rematchTimer) {
+        if (connectedHumans.length <= 1 || room.rematchReady.size >= connectedHumans.length) {
+          if (room.rematchReady.size > 0) this._executeRematch(room);
+          else {
+            clearTimeout(room.rematchTimer);
+            room.rematchTimer = null;
+            room.rematchDeadline = null;
+          }
+        }
+      }
       this._broadcastRoom(room, { type: 'room_update', room: this._serializeRoom(room) });
+      if (handedToBot && room.status === 'playing') {
+        this._scheduleTurnOrBot(room);
+      }
     }
     this._broadcastPublicRooms();
     this._saveRooms();
@@ -1314,6 +1386,7 @@ class GameServer {
 
     room.sockets.delete(session);
     room.spectators.delete(session.id);
+    if (room.rematchReady) room.rematchReady.delete(session.id);
 
     const player = room.players.find((p) => p.id === session.id);
     if (!player) {

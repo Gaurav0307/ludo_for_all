@@ -561,19 +561,28 @@ body.in-game {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: 6px;
+  padding: 10px 10px;
+  flex-wrap: nowrap;
 }
 .room-code-pill {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   background: var(--panel);
   border: 1px solid var(--panel-border);
   border-radius: 999px;
-  padding: 4px 6px 4px 12px;
-  font-size: 0.88rem;
-  letter-spacing: 0.08em;
+  padding: 4px 5px 4px 10px;
+  font-size: 0.84rem;
+  letter-spacing: 0.06em;
+  min-width: 0;
+  white-space: nowrap;
+}
+@media (max-width: 420px) {
+  .sub-header { padding: 10px 8px; gap: 5px; }
+  .room-code-pill { font-size: 0.78rem; padding: 3px 4px 3px 8px; gap: 4px; }
+  .room-code-pill .muted { display: none; }
+  #waitingSpectators { padding: 4px 7px; font-size: 0.7rem; }
 }
 .waiting-main { padding: 0 14px 24px; }
 .waiting-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
@@ -625,6 +634,7 @@ body.in-game {
 }
 @media (max-width: 560px) {
   .host-settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .host-settings-grid label:last-child { grid-column: 1 / -1; }
 }
 .host-settings-grid label {
   display: flex;
@@ -633,6 +643,14 @@ body.in-game {
   font-size: 0.74rem;
   color: var(--text-muted);
   font-weight: 700;
+}
+.host-settings-grid .select-input {
+  height: 38px;
+  padding: 6px 8px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .host-btn-row {
   display: flex;
@@ -737,7 +755,8 @@ body.in-game {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   margin: 2px 10px 0;
   padding: 6px 10px;
   border-radius: 11px;
@@ -746,8 +765,8 @@ body.in-game {
   font-size: 0.76rem;
   flex-shrink: 0;
 }
-.puzzle-bar-info { display: flex; flex-direction: column; min-width: 0; }
-.puzzle-goal { color: var(--text-muted); font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.puzzle-bar-info { display: flex; flex-direction: column; min-width: 0; flex: 1 1 160px; }
+.puzzle-goal { color: var(--text-muted); font-size: 0.72rem; line-height: 1.3; }
 .puzzle-bar-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
 
 /* Game Stage: portrait vertical stack */
@@ -1137,8 +1156,8 @@ body.in-game {
     width: auto;
   }
   #gameCanvas {
-    width: calc(100dvh - 58px);
-    height: calc(100dvh - 58px);
+    width: calc(100dvh - 68px);
+    height: calc(100dvh - 68px);
   }
   .onboarding-hint {
     bottom: 6px;
@@ -1308,18 +1327,24 @@ body.in-game {
   gap: 6px;
   z-index: 130;
   pointer-events: none;
-  max-width: calc(100vw - 24px);
+  max-width: min(380px, calc(100vw - 24px));
+}
+body.in-game .toast-stack {
+  bottom: auto;
+  top: max(52px, calc(env(safe-area-inset-top) + 48px));
 }
 .toast {
-  background: rgba(24, 16, 11, 0.95);
+  background: rgba(24, 16, 11, 0.96);
   border: 1px solid var(--gold);
   color: var(--text);
-  padding: 7px 14px;
-  border-radius: 999px;
+  padding: 8px 14px;
+  border-radius: 14px;
   font-size: 0.78rem;
   font-weight: 700;
+  line-height: 1.35;
   text-align: center;
   box-shadow: var(--shadow);
+  max-width: 100%;
 }
 
 /* ===== Modals ===== */
@@ -1370,10 +1395,12 @@ body.in-game {
 .modal-footer {
   position: sticky;
   bottom: -18px;
-  margin: 0 -18px -18px;
-  padding: 10px 18px 14px;
-  background: linear-gradient(180deg, transparent 0%, var(--panel-solid) 26%);
+  margin: 4px -18px -18px;
+  padding: 12px 18px 16px;
+  background: var(--panel-solid);
+  border-top: 1px solid rgba(255, 245, 224, 0.12);
   border-radius: 0 0 20px 20px;
+  z-index: 2;
 }
 .modal-compact { max-width: 360px; text-align: center; }
 .modal-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

@@ -176,8 +176,10 @@ class StatsStore {
     if (String(passcode || '').length < 4) return { ok: false, error: 'Passcode must be at least 4 characters.' };
     if (this.data.accounts[norm]) return { ok: false, error: 'That handle is already taken.' };
 
-    const pid = (profile.id && /^[\w-]{3,48}$/.test(String(profile.id)))
-      ? String(profile.id)
+    const reqPid = (profile.id && /^[\w-]{3,48}$/.test(String(profile.id))) ? String(profile.id) : null;
+    const pidOwnedByAccount = reqPid && Object.values(this.data.accounts).some((a) => a.profileId === reqPid);
+    const pid = (reqPid && !pidOwnedByAccount)
+      ? reqPid
       : `acct_${crypto.randomBytes(8).toString('hex')}`;
     const rec = this.getOrCreatePlayer({
       id: pid,
@@ -251,11 +253,23 @@ class StatsStore {
     };
   }
 
+  updatePlayerProfile(playerId, profile = {}) {
+    if (!playerId) return null;
+    const rec = this.data.players[playerId];
+    if (!rec) return null;
+    if (profile.name) rec.name = String(profile.name).slice(0, 24);
+    if (profile.avatar) rec.avatar = String(profile.avatar);
+    if (profile.skin) rec.skin = String(profile.skin);
+    rec.updatedAt = Date.now();
+    this._saveAtomic();
+    return { ...rec };
+  }
+
   getLeaderboard(limit = 50) {
     const entries = Object.values(this.data.players)
       .filter((p) => p.games > 0)
       .map((p) => ({
-        id: p.id,
+        tag: crypto.createHash('sha256').update(p.id).digest('hex').slice(0, 10),
         name: p.name,
         avatar: p.avatar,
         skin: p.skin,
